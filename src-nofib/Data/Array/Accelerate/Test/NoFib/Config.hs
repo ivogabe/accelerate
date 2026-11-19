@@ -138,6 +138,7 @@ instance IsOption TestFast where
   parseValue = fmap TestFast . safeReadBool
   optionName = return "fast"
   optionHelp = return "Run a reduced version of the test suite (fewer test cases, smaller inputs, skip some tests)"
+  optionCLParser = flagCLParser Nothing (TestFast True)
 
 class IsOption a => TestConfig a where
   at :: TestTree -> TestTree
