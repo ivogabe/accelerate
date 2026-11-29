@@ -16,7 +16,7 @@ import Data.Array.Accelerate.Trafo.Partitioning.ILP.LinearConstraint (Bounds (..
 import Data.Array.Accelerate.Trafo.Partitioning.ILP.Presolve (Problem (..), ResolvedValue (..), assume, assumeAll, knownValue, resolveVar)
 import Data.Array.Accelerate.Trafo.Partitioning.ILP.Solver (ILP (..), Solution)
 import Data.Array.Accelerate.Trafo.Partitioning.ILP.Var (Var (..))
-import Data.List (minimumBy)
+import Data.List qualified as List
 import Data.Map qualified as M
 import Data.Maybe (catMaybes)
 import Data.Ord (Down (..), comparing)
@@ -85,7 +85,7 @@ topologicalOrder vertices edges = go initialReady initialDegrees []
     successors = M.fromListWith (<>) [(from, S.singleton to) | (from, to) <- S.toList edges]
 
     initialDegrees :: M.Map Var Int
-    initialDegrees = foldl' addEdge (M.fromSet (const 0) vertices) (S.toList edges)
+    initialDegrees = List.foldl' addEdge (M.fromSet (const 0) vertices) (S.toList edges)
 
     addEdge degrees (_, to) = M.adjust (+ 1) to degrees
 
@@ -99,7 +99,7 @@ topologicalOrder vertices edges = go initialReady initialDegrees []
       | otherwise =
           let (vertex, readyWithoutVertex) = S.deleteFindMin ready
               nextVertices = S.toList $ M.findWithDefault S.empty vertex successors
-              (ready', degree') = foldl' decrement (readyWithoutVertex, degrees) nextVertices
+              (ready', degree') = List.foldl' decrement (readyWithoutVertex, degrees) nextVertices
            in go ready' degree' (vertex : ordered)
 
     decrement (ready, degrees) vertex =
@@ -297,7 +297,7 @@ chooseMostFrequent counts candidates =
     [] -> Nothing
     _ ->
       Just $
-        minimumBy
+        List.minimumBy
           (comparing $ \candidate -> (Down $ M.findWithDefault 0 candidate counts, candidate))
           candidates
 
