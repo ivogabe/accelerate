@@ -297,9 +297,21 @@ common lang
     cpp-options:
       -DACCELERATE_DEBUG
 
+  if flag(bounds-checks)
+    cpp-options:
+      -DACCELERATE_BOUNDS_CHECKS
+
   if flag(memory-counter)
     cpp-options:
       -DACCELERATE_MEMORY_COUNTER
+
+  -- if flag(unsafe-checks)
+  --   cpp-options:
+  --     -DACCELERATE_UNSAFE_CHECKS
+
+  if flag(internal-checks)
+    cpp-options:
+      -DACCELERATE_INTERNAL_CHECKS
 
 library ffi
   import:               lang
@@ -620,19 +632,6 @@ library
         -optcxx=-Wall
         -optcxx=-std=c++20
         -Wunused-packages
-
-  if flag(bounds-checks)
-    cpp-options:
-        -DACCELERATE_BOUNDS_CHECKS
-
-  -- if flag(unsafe-checks)
-  --   cpp-options:
-  --       -DACCELERATE_UNSAFE_CHECKS
-
-  if flag(internal-checks)
-    cpp-options:
-        -DACCELERATE_INTERNAL_CHECKS
-
 
 test-suite doctest
   type:                 exitcode-stdio-1.0
