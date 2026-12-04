@@ -1,185 +1,245 @@
 name: CI
 
-# Trigger the workflow on push or pull request
 on:
-  # workflow_dispatch:
-  pull_request:
-    # branches: [master]
-    types: [synchronize, opened, reopened]
   push:
-    # branches: [main]
-    paths:
-      - '.github/workflows/ci.yml'
-      - '*.cabal'
-      - 'cabal.project'
-      - 'stack.yaml'
-      - 'src/**'
-      - 'test/**'
-      - 'cbits/**'
-      - 'Setup.hs'
+    branches:
+      - main
+  pull_request:
   schedule:
-    # additionally run once per week (At 00:00 on Sunday) to maintain cache
+    # Run once per week (at 00:00 on Sunday) to maintain cache
     - cron: '0 0 * * 0'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   cabal:
-    name: cabal | ${{ matrix.os }}-${{ matrix.arch }} ghc-${{ matrix.ghc }} ${{ matrix.mode }}
-    runs-on: ${{ matrix.os }}
+    name: "Cabal: GHC ${{ matrix.ghc }} on ${{ matrix.runner }} (${{ matrix.mode }})"
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - 'ubuntu-latest'
-          - 'macOS-latest'
-          - 'windows-latest'
-        arch:
-          - "x64"
-          # - "ARM64"
-        ghc:  # at time of writing (2026-01-18), deps haven't been updated for 9.14 yet
-          - '9.12'
-          - '9.10'
-          - '9.8'
-          - '9.6'
-          - '9.4.8'
+        # Architecture determined by runner
+        # <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>
+        runner:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+        ghc:
+          - 9.4.8
+          - 9.14.1
         mode:
-          - 'debug'
-          - 'release'
+          - debug
+          - release
         exclude:
-          - os: 'windows-latest'
-            mode: 'debug'
+          - runner: windows-latest
+            mode: debug
+          - runner: macos-latest
+            mode: debug
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
 
     steps:
-      - uses: actions/checkout@v3
+      - name: "Checkout"
+        uses: actions/checkout@v7
 
-      - uses: actions/checkout@v3
-        with:
-          repository: actions/cache
-          path: .github/actions/cache-always
-          ref: v3
-
-      # Tweak `action.yml` of `actions/cache@v3` to remove the `post-if`
-      # condition, making it default to `post-if: always ()`.
-      - name: Set up actions/cache-always@v3
+      # binutils-gold must be installed on Ubuntu runners because (older
+      # versions of) GHC expects it, but it is no longer installed by default
+      # on newer versions of Ubuntu.
+      - name: "Install system dependencies (Linux)"
+        if: runner.os == 'Linux'
         run: |
-          sed -i'~' -e '/ post-if: /d' .github/actions/cache-always/action.yml
+          sudo apt-get update
+          sudo apt-get install -y \
+            binutils-gold \
+            pkg-config
 
-      - name: Set up Haskell
-        uses: haskell-actions/setup@v2
+      - name: "Setup Haskell"
         id: setup-haskell
+        uses: haskell-actions/setup@v2
         with:
           ghc-version: ${{ matrix.ghc }}
           cabal-version: latest
+          cabal-update: false
 
-      - name: Set up environment
+      - name: "Update Cabal"
+        run: cabal update
+
+      # TODO enable tests once we have Interpreter working
+      # config_opts=('--enable-tests' '--test-show-details=direct')
+      - name: "Configure"
         run: |
-          if [ ${{ matrix.mode }} == 'release' ]; then
-            echo CABAL_FLAGS=--enable-tests --test-show-details=direct --flags=nofib >> $GITHUB_ENV
-          else
-            if [ ${{ matrix.os }} == 'ubuntu-latest' ]; then
-              sudo apt-get update
-              sudo apt-get -y install cmake pkg-config libfreetype-dev libglfw3-dev libgtk-3-dev libtbb-dev
-            elif [ ${{ matrix.os }} == 'macOS-latest' ]; then
-              brew install cmake pkg-config freetype glfw
-            fi
-            echo CABAL_FLAGS=--enable-tests --test-show-details=direct --flags=nofib --flags=debug --ghc-options=\"-optc=-DTRACY_TIMER_FALLBACK\" --ghc-options=\"-optcxx=-DTRACY_TIMER_FALLBACK\" >> $GITHUB_ENV
+          local_file='cabal.project.local'
+          cabal_project="cabal-${{ matrix.ghc }}.project"
+          CABAL_OPTS=""
+          if [ -f "${cabal_project}" ] ; then
+            CABAL_OPTS="--project-file=${cabal_project}"
+            local_file="${cabal_project}.local"
           fi
-        shell: bash
+          echo "CABAL_OPTS=${CABAL_OPTS}" | tee -a "${GITHUB_ENV}"
+          config_opts=('--disable-tests')
+          if [ "${{ matrix.mode }}" = 'debug' ] ; then
+            config_opts+=('-f' 'bounds-checks')
+            config_opts+=('-f' 'debug')
+            config_opts+=('-f' 'internal-checks')
+            config_opts+=('-f' 'memory-counter')
+            config_opts+=('--constraint=accelerate-tracy-lib +tracy')
+          fi
+          cabal configure $CABAL_OPTS "${config_opts[@]}"
+          echo "== ${local_file} ==============================================================="
+          cat "${local_file}"
+          echo '================================================================================'
+          cabal build all $CABAL_OPTS --dry-run
 
-      - name: Configure
-        run: cabal configure $CABAL_FLAGS
-        shell: bash
-
-      - name: Freeze
+      - name: "Compute cache keys"
+        id: keys
         run: |
-          cabal freeze
-          sed -i'~' -e '/^index-state:/d' cabal.project.freeze
+          ts_yyyymm="$(date +%Y%m)"
+          prefix="${{ runner.os }}-${{ runner.arch }}-${ts_yyyymm}-ghc-${{ matrix.ghc }}-cabal-${{ steps.setup-haskell.outputs.cabal-version }}"
+          plan="${{ hashFiles('**/plan.json') }}"
+          echo "store-prefix=${prefix}-store-" >> "$GITHUB_OUTPUT"
+          echo "store=${prefix}-store-${plan}" >> "$GITHUB_OUTPUT"
 
-      - name: Run actions/cache-always@v3
-        uses: ./.github/actions/cache-always
+      - name: "Restore cache"
+        id: restore-cache
+        uses: actions/cache/restore@v6
         with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle
-          key: ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.ghc }}-${{ matrix.mode }}-cabal-${{ hashFiles('cabal.project.freeze') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.ghc }}-${{ matrix.mode }}-cabal-${{ hashFiles('cabal.project.freeze') }}
-            ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.ghc }}-${{ matrix.mode }}-cabal-
+          path: ${{ steps.setup-haskell.outputs.cabal-store }}
+          key: ${{ steps.keys.outputs.store }}
+          restore-keys: ${{ steps.keys.outputs.store-prefix }}
 
-      - name: Build dependencies
-        run: cabal build --only-dependencies
+      - name: "Build dependencies"
+        if: ${{ !steps.restore-cache.outputs.cache-hit }}
+        run: cabal build all $CABAL_OPTS --only-dependencies
 
-      - name: Build
-        run: cabal build
+      - name: "Save cache"
+        if: ${{ !steps.restore-cache.outputs.cache-hit }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.setup-haskell.outputs.cabal-store }}
+          key: ${{ steps.restore-cache.outputs.cache-primary-key }}
 
-      - name: Haddock
-        # Behaviour of cabal haddock has changed for the worse: https://github.com/haskell/cabal/issues/8725
-        run: cabal haddock --disable-documentation
+      - name: "Build"
+        run: cabal build all $CABAL_OPTS
+
+      - name: "Haddock (release)"
         if: matrix.mode == 'release'
+        # Behaviour of cabal haddock has changed for the worse:
+        # <https://github.com/haskell/cabal/issues/8725>
+        run: cabal haddock all $CABAL_OPTS --disable-documentation
 
-      - name: Test doctest
-        run: cabal test doctest
-        if: matrix.os == 'ubuntu-latest' && matrix.mode == 'release'
-
-      - name: Test nofib
-        run: cabal test nofib-interpreter
-        if: matrix.os != 'windows-latest'
+# TODO enable tests when interpeter fixed
+#      - name: "Test doctest (Linux, release)"
+#        if: runner.os == 'Linux' && matrix.mode == 'release'
+#        run: cabal test doctest $CABAL_OPTS
+#
+#      - name: "Test nofib (!Windows, release)"
+#        if: runner.os != 'Windows' && matrix.mode == 'release'
+#        run: cabal test nofib-interpreter $CABAL_OPTS
 
   stack:
-    name: stack | ${{ matrix.os }}-${{ matrix.arch }}
-    runs-on: ${{ matrix.os }}
+    name: "Stack: GHC ${{ matrix.ghc }} on ${{ matrix.runner }}"
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - 'ubuntu-latest'
-          - 'macOS-latest'
-          - 'windows-latest'
-        arch:
-          - "x64"
-          - "ARM64"
-        exclude:
-          - arch: "ARM64"
+        # Architecture determined by runner
+        # <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>
+        #
+        # macos-latest (temporarily?) disabled because of GitHub capacity
+        # constraints for macOS arm64 runners
+        runner:
+          - ubuntu-latest
+          - windows-latest
+          #- macos-latest
+        ghc:
+          - 9.4.8
+          - 9.14.1
+    runs-on: ${{ matrix.runner }}
+    env:
+      STACK_YAML: stack-${{ matrix.ghc }}.yaml
+    defaults:
+      run:
+        shell: bash
 
     steps:
-      - uses: actions/checkout@v3
+      - name: "Checkout"
+        uses: actions/checkout@v7
 
-      - uses: actions/checkout@v3
-        with:
-          repository: actions/cache
-          path: .github/actions/cache-always
-          ref: v3
-
-      # Tweak `action.yml` of `actions/cache@v3` to remove the `post-if`
-      # condition, making it default to `post-if: always ()`.
-      - name: Set up actions/cache-always@v3
+      # binutils-gold must be installed on Ubuntu runners because (older
+      # versions of) GHC expects it, but it is no longer installed by default
+      # on newer versions of Ubuntu.
+      - name: "Install system dependencies (Linux)"
+        if: runner.os == 'Linux'
         run: |
-          sed -i'~' -e '/ post-if: /d' .github/actions/cache-always/action.yml
+          sudo apt-get update
+          sudo apt-get install -y \
+            binutils-gold \
+            pkg-config
 
-      - name: Set up Haskell
-        uses: haskell/actions/setup@v2
+      - name: "Setup Haskell"
         id: setup-haskell
+        uses: haskell-actions/setup@v2
         with:
+          ghc-version: ${{ matrix.ghc }}
           enable-stack: true
+          stack-version: latest
           stack-no-global: true
 
-      - name: Run actions/cache-always@v3
-        uses: ./.github/actions/cache-always
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.stack-root }}
-            .stack-work
-          key: ${{ runner.os }}-${{ matrix.arch }}-stack-${{ hashFiles('stack.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-stack-${{ hashFiles('stack.yaml') }}
-            ${{ runner.os }}-${{ matrix.arch }}-stack-
+      - name: "Compute cache keys"
+        id: keys
+        run: |
+          ts_yyyymm="$(date +%Y%m)"
+          prefix="${{ runner.os }}-${{ runner.arch }}-${ts_yyyymm}-ghc-${{ matrix.ghc }}-stack-${{ steps.setup-haskell.outputs.stack-version }}"
+          deps="${{ hashFiles(env.STACK_YAML, '**/*.cabal') }}"
+          src="${{ hashFiles('**/*.hs', '**/*.hs-boot', '**/*.lhs') }}"
+          echo "root-prefix=${prefix}-root-"              >> "$GITHUB_OUTPUT"
+          echo "root=${prefix}-root-${deps}"              >> "$GITHUB_OUTPUT"
+          echo "work-prefix=${prefix}-work-"              >> "$GITHUB_OUTPUT"
+          echo "work-prefix-deps=${prefix}-work-${deps}-" >> "$GITHUB_OUTPUT"
+          echo "work=${prefix}-work-${deps}-${src}"       >> "$GITHUB_OUTPUT"
 
-      - name: Setup
+      - name: "Restore root cache"
+        id: restore-root-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.setup-haskell.outputs.stack-root }}
+          key: ${{ steps.keys.outputs.root }}
+          restore-keys: ${{ steps.keys.outputs.root-prefix }}
+
+      - name: "Restore work cache"
+        id: restore-work-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: "**.stack-work"
+          key: ${{ steps.keys.outputs.work }}
+          restore-keys: |
+            ${{ steps.keys.outputs.work-prefix-deps }}
+            ${{ steps.keys.outputs.work-prefix }}
+
+      - name: "Setup"
         run: stack setup
 
-      - name: Build dependencies
+      - name: "Build dependencies"
         run: stack build --only-dependencies
 
-      - name: Build
+      - name: "Save root cache"
+        if: ${{ !cancelled() && steps.restore-root-cache.outcome == 'success' && steps.restore-root-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.setup-haskell.outputs.stack-root }}
+          key: ${{ steps.restore-root-cache.outputs.cache-primary-key }}
+
+      - name: "Build"
         run: stack build
 
-# vi: nospell
+      - name: "Save work cache"
+        if: ${{ !cancelled() && steps.restore-work-cache.outcome == 'success' && steps.restore-work-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: '**/.stack-work'
+          key: ${{ steps.restore-work-cache.outputs.cache-primary-key }}

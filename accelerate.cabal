@@ -297,9 +297,21 @@ common lang
     cpp-options:
       -DACCELERATE_DEBUG
 
+  if flag(bounds-checks)
+    cpp-options:
+      -DACCELERATE_BOUNDS_CHECKS
+
   if flag(memory-counter)
     cpp-options:
       -DACCELERATE_MEMORY_COUNTER
+
+  -- if flag(unsafe-checks)
+  --   cpp-options:
+  --     -DACCELERATE_UNSAFE_CHECKS
+
+  if flag(internal-checks)
+    cpp-options:
+      -DACCELERATE_INTERNAL_CHECKS
 
 library ffi
   import:               lang
@@ -621,19 +633,6 @@ library
         -optcxx=-std=c++20
         -Wunused-packages
 
-  if flag(bounds-checks)
-    cpp-options:
-        -DACCELERATE_BOUNDS_CHECKS
-
-  -- if flag(unsafe-checks)
-  --   cpp-options:
-  --       -DACCELERATE_UNSAFE_CHECKS
-
-  if flag(internal-checks)
-    cpp-options:
-        -DACCELERATE_INTERNAL_CHECKS
-
-
 test-suite doctest
   type:                 exitcode-stdio-1.0
   default-language:     Haskell2010
@@ -686,6 +685,7 @@ library nofib
   build-depends:
         , hedgehog                      >= 0.5
         , tasty                         >= 0.11
+        , tasty-ant-xml                 >= 1.1
         , tasty-expected-failure        >= 0.11
         , tasty-hedgehog                >= 0.1
         , tasty-hunit                   >= 0.9
