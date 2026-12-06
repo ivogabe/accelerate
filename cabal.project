@@ -11,17 +11,17 @@ packages: .
 source-repository-package
   type:     git
   location: https://github.com/AccelerateHS/accelerate-tracy.git
-  tag:      385255c177424fe55e1d4717d83a0841192b5625
+  tag:      a3809504b718033273401fd422617ce138ca041f
   subdir:   accelerate-tracy-lib
 
 source-repository-package
   type:     git
   location: https://github.com/AccelerateHS/accelerate-tracy.git
-  tag:      385255c177424fe55e1d4717d83a0841192b5625
+  tag:      a3809504b718033273401fd422617ce138ca041f
   subdir:   accelerate-tracy-capture
 
 source-repository-package
   type:     git
   location: https://github.com/AccelerateHS/accelerate-tracy.git
-  tag:      385255c177424fe55e1d4717d83a0841192b5625
+  tag:      a3809504b718033273401fd422617ce138ca041f
   subdir:   accelerate-tracy-profiler
