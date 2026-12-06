@@ -129,6 +129,38 @@ instance Distributes ScalarType where
     | IntegralNumType t <- tp = case t of {}
     | FloatingNumType t <- tp = case t of {}
 
+-- | Applies a function to all singular values in a distributed tuple
+mapDistribute
+  :: forall r t f g.
+     Distributes r
+  => (forall v. r v -> f v -> g v)
+  -> TupR r t
+  -> Distribute f t
+  -> Distribute g t
+mapDistribute _ TupRunit _ = ()
+mapDistribute fn (TupRpair t1 t2) (v1, v2) =
+  (mapDistribute fn t1 v1, mapDistribute fn t2 v2)
+mapDistribute fn (TupRsingle t) v
+  | Refl <- reprIsSingle @r @t @f t
+  , Refl <- reprIsSingle @r @t @g t
+  = fn t v
+
+-- | Applies a monadic function to all singular values in a distributed tuple
+traverseDistribute
+  :: forall m r t f g.
+     (Distributes r, Applicative m)
+  => (forall v. r v -> f v -> m (g v))
+  -> TupR r t
+  -> Distribute f t
+  -> m (Distribute g t)
+traverseDistribute _ TupRunit _ = pure ()
+traverseDistribute fn (TupRpair t1 t2) (v1, v2) =
+  (,) <$> traverseDistribute fn t1 v1 <*> traverseDistribute fn t2 v2
+traverseDistribute fn (TupRsingle t) v
+  | Refl <- reprIsSingle @r @t @f t
+  , Refl <- reprIsSingle @r @t @g t
+  = fn t v
+
 rnfTupR :: (forall b. s b -> ()) -> TupR s a -> ()
 rnfTupR _ TupRunit       = ()
 rnfTupR f (TupRsingle s) = f s

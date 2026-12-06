@@ -37,7 +37,7 @@ module Data.Array.Accelerate.Array.Buffer (
   HTYPE_INT, HTYPE_WORD, HTYPE_CLONG, HTYPE_CULONG, HTYPE_CCHAR,
 
   -- * Utilities for type classes
-  ScalarArrayDict(..),
+  ScalarArrayDict(..), scalarArrayDict,
 
   -- * TemplateHaskell
   liftBuffers, liftBuffer,
