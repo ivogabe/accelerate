@@ -8,7 +8,7 @@
 --with-compiler: ghc-9.8.4
 --with-compiler: ghc-9.10.3
 --with-compiler: ghc-9.12.4
---with-compiler: ghc-9.14.1
+--with-compiler: ghc-9.14.2
 
 --------------------------------------------------------------------------------
 -- Flags

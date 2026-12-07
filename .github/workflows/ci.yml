@@ -34,7 +34,7 @@ jobs:
           #- macos-latest
         ghc:
           - 9.4.8
-          - 9.14.1
+          - 9.14.2
         mode:
           - debug
           - release
@@ -162,7 +162,7 @@ jobs:
           #- macos-latest
         ghc:
           - 9.4.8
-          - 9.14.1
+          - 9.14.2
     runs-on: ${{ matrix.runner }}
     env:
       STACK_YAML: stack-${{ matrix.ghc }}.yaml
