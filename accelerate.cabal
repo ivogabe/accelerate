@@ -331,7 +331,7 @@ library ffi
   -- that these packages are not used, so we turn that warning off below.
   build-depends:
     , accelerate-tracy-lib == 0.1.0.0
-    , bytestring           >= 0.11.5.3
+    , bytestring           >= 0.11.5.3 && < 0.13
     , system-cxx-std-lib   == 1.0
 
   other-extensions:
@@ -381,38 +381,38 @@ library
   -- Inherited dependencies
   build-depends:
         , accelerate-tracy-lib
-        , bytestring
+        , bytestring >= 0.11.5.3 && < 0.13
 
   -- External dependencies
   build-depends:
-        , ansi-terminal                 >= 0.6.2
-        , base-orphans                  >= 0.3
-        , containers                    >= 0.6.7
-        , deepseq                       >= 1.4.8
-        , double-conversion             >= 2.0
-        , fgl
-        , formatting                    >= 7.0
-        , half                          >= 0.3
-        , hashable                      >= 1.1
-        , hashtables                    >= 1.2.3
-        , microlens                     >= 0.4
-        , microlens-mtl                 >= 0.2
-        , MIP                           >= 0.2
-        , mtl                           >= 2.2.2
-        , prettyprinter                 >= 1.7
-        , prettyprinter-ansi-terminal   >= 1.1.2
-        , primitive                     >= 0.6.4
-        , scientific                    >= 0.3.6.2
-        , template-haskell              >= 2.19.0.0 && < 2.25
-        , terminal-size                 >= 0.3
-        , text                          >= 2.0.2
-        , transformers                  >= 0.5.6.2
-        , unordered-containers          >= 0.2
-        , vector                        >= 0.10
+        , ansi-terminal               >= 0.11.5   && < 1.2
+        , base-orphans                >= 0.9.1    && < 0.10
+        , containers                  >= 0.6.7    && < 0.9
+        , deepseq                     >= 1.4.8    && < 1.6
+        , double-conversion           >= 2.0.4.2  && < 2.1
+        , fgl                         >= 5.8      && < 5.9
+        , formatting                  >= 7.2      && < 7.3
+        , half                        >= 0.3.1    && < 0.4
+        , hashable                    >= 1.4.3.0  && < 1.6
+        , hashtables                  >= 1.3.1    && < 1.5
+        , microlens                   >= 0.4.13.1 && < 0.6
+        , microlens-mtl               >= 0.2.0.3  && < 0.3
+        , MIP                         >= 0.2.0.1  && < 0.3
+        , mtl                         >= 2.2.2    && < 2.4
+        , prettyprinter               >= 1.7.1    && < 1.8
+        , prettyprinter-ansi-terminal >= 1.1.3    && < 1.2
+        , primitive                   >= 0.8      && < 0.10
+        , scientific                  >= 0.3.7    && < 0.4
+        , template-haskell            >= 2.19.0.0 && < 2.25
+        , terminal-size               >= 0.3.4    && < 0.4
+        , text                        >= 2.0.2    && < 2.2
+        , transformers                >= 0.5.6.2  && < 0.7
+        , unordered-containers        >= 0.2.19.1 && < 0.3
+        , vector                      >= 0.13.1   && < 0.14
 
   if os(windows)
     build-depends:
-        Win32
+        , Win32 >= 2.12 && < 2.15
 
   exposed-modules:
         -- The core language and reference implementation
@@ -639,10 +639,17 @@ test-suite doctest
   hs-source-dirs:       test/doctest
   main-is:              Main.hs
 
+  -- Internal dependencies
   build-depends:
-          base                          >= 4.10
         , accelerate
-        , doctest                       >= 0.11
+
+  -- Inherited dependencies
+  build-depends:
+        , base
+
+  -- External dependencies
+  build-depends:
+        , doctest >= 0.20.1 && < 0.26
 
   ghc-options:
         -Wall
@@ -676,13 +683,13 @@ library nofib
 
   -- External dependencies
   build-depends:
-        , hedgehog                      >= 0.5
-        , tasty                         >= 0.11
-        , tasty-ant-xml                 >= 1.1
-        , tasty-expected-failure        >= 0.11
-        , tasty-hedgehog                >= 0.1
-        , tasty-hunit                   >= 0.9
-        , tasty-rerun                   >= 1.1
+        , hedgehog               >= 1.2     && < 1.8
+        , tasty                  >= 1.4.3   && < 1.6
+        , tasty-ant-xml          >= 1.1.9   && < 1.2
+        , tasty-expected-failure >= 0.12.3  && < 0.13
+        , tasty-hedgehog         >= 1.4.0.1 && < 1.5
+        , tasty-hunit            >= 0.10.1  && < 0.11
+        , tasty-rerun            >= 1.1.19  && < 1.2
 
   exposed-modules:
         Data.Array.Accelerate.Test.NoFib
