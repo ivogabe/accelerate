@@ -639,27 +639,20 @@ test-suite doctest
   default-language:     Haskell2010
   hs-source-dirs:       test/doctest
   main-is:              Main.hs
-  -- other-modules:        Build_doctests
-  -- autogen-modules:      Build_doctests
 
   build-depends:
+          base                          >= 4.10
         , accelerate
-        , array                         >= 0.5.4
-        , base                          >= 4.17.2.1
-        , binary                        >= 0.8.9.1
-        , criterion
-        , directory                     >= 1.3.7.1
-        , normaldistribution
-        , random
+        , doctest                       >= 0.11
 
   ghc-options:
         -Wall
-        -- -threaded
+        -threaded
         -rtsopts
 
-  -- x-doctest-options:
-  --       -freduction-depth=100
-  --       -fspec-constr-count=50
+  x-doctest-options:
+        -freduction-depth=100
+        -fspec-constr-count=50
 
   if os(windows)
     ghc-options:
