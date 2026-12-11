@@ -192,7 +192,7 @@ data PreOpenExp arr env t where
 
   ArrayInstr    :: arr (a -> b)
                 -> PreOpenExp arr env a
-                -> PreOpenExp arr env b 
+                -> PreOpenExp arr env b
 
   -- Number of elements of an array given its shape
   ShapeSize     :: ShapeR dim
@@ -243,7 +243,7 @@ class IsArrayInstr arr where
 -- | Allows no array instructions at all. Used for expressions
 -- which cannot perform array operations. The only use case
 -- is currently the fallback function of a foreign.
--- 
+--
 data NoArrayInstr t where
 
 instance IsArrayInstr NoArrayInstr where

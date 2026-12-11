@@ -209,7 +209,7 @@ assumeTrue env (PrimApp (PrimCmp tp c) (Pair e1 e2))
         -- Add same edge in both directions
         Graph.insertEdgeWith min node1 node2 (Edge $ dist2 - dist1) $
         Graph.insertEdgeWith min node2 node1 (Edge $ dist1 - dist2) $
-        boundsGraph env  
+        boundsGraph env
       }
 
     CmpNEq -> env -- Cannot encode this

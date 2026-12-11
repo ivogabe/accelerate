@@ -157,7 +157,7 @@ constructFull schedule k env postponed cont
           constructFull prepend weakenId env postponed' $ ContinuationDo k schedule weakenId cont
 
 placePostponed :: Postponed kernel env -> BuildEnv env -> UniformSchedule kernel env -> UniformSchedule kernel env
-placePostponed (Postponed spawns resolvers) env next = 
+placePostponed (Postponed spawns resolvers) env next =
   foldl
     (\other (BuildSpawn _ term) -> spawnAndRotate (constructFull term weakenId env nothingPostponed ContinuationEnd) other)
     next'
@@ -242,11 +242,11 @@ data BuildEnvInfo env t where
   -- This Signal is resolved.
   IResolved
     :: BuildEnvInfo env Signal
-  
+
   -- This OutputRef writes to the Ref at the next index in the environment.
   IWritesNext
     :: BuildEnvInfo (env, Ref t) (OutputRef t)
-  
+
   -- This Ref contains the value of the specified variable.
   IRefContains
     :: Idx env t
@@ -512,7 +512,7 @@ buildEffect effect next
       | otherwise = False
     updateEnv :: env :> env' -> BuildEnv env' -> BuildEnv env'
     updateEnv k env = case effect of
-      RefWrite outRefVar valueVar 
+      RefWrite outRefVar valueVar
         | Just refIdx <- findRef (k >:> varIdx outRefVar) env
           -> markRefValue refIdx (k >:> varIdx valueVar) env
       _ -> env

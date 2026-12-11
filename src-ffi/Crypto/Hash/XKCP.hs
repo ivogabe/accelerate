@@ -25,7 +25,7 @@ import Data.List (mapAccumR)
 import Data.Word
 import Foreign.C.Types
 import Foreign.Ptr
-import System.IO.Unsafe 
+import System.IO.Unsafe
 
 import Data.Array.Byte
 import qualified Data.ByteString                                    as S

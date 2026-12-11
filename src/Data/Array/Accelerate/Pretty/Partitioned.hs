@@ -52,7 +52,7 @@ data PrettyArg t where
     :: Adoc -- Pretty printed as normal variables
     -> Adoc -- Pretty printed as shape
     -> PrettyArg t
-  
+
   PrettyArgOther
     :: Adoc
     -> PrettyArg t

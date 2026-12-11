@@ -1451,7 +1451,7 @@ indexFull (SliceAll sliceIdx) (Pair slx _) (Pair sh sz) =
 indexFull (SliceFixed sliceIdx) (Pair slx sz) sh =
   Pair (indexFull sliceIdx slx sh) sz
 -- If 'sh' is not a Pair, bind it in a let and then recurse
-indexFull sliceIdx@SliceAll{} slx@Pair{} sh 
+indexFull sliceIdx@SliceAll{} slx@Pair{} sh
   | tp <- shapeType $ sliceShapeR sliceIdx
   , DeclareVars lhs k value <- declareVars tp
   = Let lhs sh

@@ -19,7 +19,7 @@ module Data.Array.Accelerate.Trafo.Operation.LiveVars (
   SLVExecute(..), ShrinkExecute(..), ShrunkExecute(..),
   SLVOperation(..), ShrinkOperation(..), ShrunkOperation(..),
   SubArgs(..), SubArg(..),
-  reEnvArrayInstr, 
+  reEnvArrayInstr,
   reEnvArrayDescriptors,
   composeSubArgs,
 

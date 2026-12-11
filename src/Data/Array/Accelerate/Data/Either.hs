@@ -54,7 +54,7 @@ import Prelude                                                      ( (.), ($) )
 #ifdef ACCELERATE_INTERNAL_CHECKS
 import Data.Typeable
 #endif
-  
+
 
 -- | Return 'True' if the argument is a 'Left'-value
 --
@@ -97,7 +97,7 @@ either f g = match \case
 --
 lefts :: (
 #ifdef ACCELERATE_INTERNAL_CHECKS
-  Typeable sh, 
+  Typeable sh,
 #endif
   Shape sh, Slice sh, Elt a, Elt b)
       => Acc (Array (sh:.Int) (Either a b))
@@ -110,7 +110,7 @@ lefts es = compact (map isLeft es) (map fromLeft es)
 --
 rights :: (
 #ifdef ACCELERATE_INTERNAL_CHECKS
-  Typeable sh, 
+  Typeable sh,
 #endif
   Shape sh, Slice sh, Elt a, Elt b)
        => Acc (Array (sh:.Int) (Either a b))

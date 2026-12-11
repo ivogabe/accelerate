@@ -116,7 +116,7 @@ generateKernelNameAndDescription f cluster =
       formatList True ", " " and " sorted
   )
   where
-    trivial 
+    trivial
       | [_] <- ops = True
       | otherwise  = False
 
@@ -129,7 +129,7 @@ generateKernelNameAndDescription f cluster =
       where
         g [] = error "impossible"
         g as@(a:_) = (a, length as)
-    
+
     formatList :: Bool -> String -> String -> [((Int, String, String), Int)] -> String
     formatList includeNumber separator finalSeparator list = case list of
       [] -> ""

@@ -419,7 +419,7 @@ class ( Eq (BackendArg op) , Show (BackendArg op), Ord (BackendArg op) ) => Make
     -> op Fusible args        -- ^ The operation.
     -> LabelledArgs env args  -- ^ The arguments to the operation.
     -> State (BackendGraphState op env) ()
-  
+
   -- | For non-fusible operations, whether this operation supports in-place
   -- updates. This is an all-or-nothing switch; an operation either supports
   -- in-place updates on all inputs and outputs, or none. If needed, we can

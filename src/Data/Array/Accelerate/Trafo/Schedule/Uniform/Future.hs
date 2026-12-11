@@ -635,7 +635,7 @@ loopFutureEnv resolved = go SkipNone
                   (FEnvPush env' future')
               | otherwise -> internalError "Input, output or local tuple impossible"
           }
-          
+
 
 data LoopFuture kernel fenv1 t where
   -- Captures existentials input, output and local
@@ -840,7 +840,7 @@ subFutureEnvironment' skip fenv@FEnvPush{} PEnd = subFutureEnvironment' skip fen
 restrictEnvForLHS :: GLeftHandSide t genv genv' -> FutureEnv fenv genv' -> SyncEnv genv' -> FutureEnv fenv genv'
 restrictEnvForLHS lhs = go (lhsSkip lhs)
   where
-    -- Note: Since Skip appends the environment in 
+    -- Note: Since Skip appends the environment in
     go :: Skip genv' genv -> FutureEnv fenv genv' -> SyncEnv genv' -> FutureEnv fenv genv'
     go SkipNone env _ = env
     go skip (FEnvFSkip env) senv = FEnvFSkip $ go skip env senv

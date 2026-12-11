@@ -146,7 +146,7 @@ addLiveImplicationsCurrentlyUnknown impliedBy implies (LPush env l) = LPush (add
           (if ZeroIdx `IdxSet.member` implies
             then IdxSet.drop impliedBy `IdxSet.union` impliedBy'
             else impliedBy')
-      Live 
+      Live
         | ZeroIdx `IdxSet.member` impliedBy -> error "`Unknown` may not point to an already live variable"
         | otherwise -> Live
 
@@ -282,7 +282,7 @@ returnImplicationStrengthenByLHS lhs' (ReturnImpliedBy impliedBy1) = go lhs' imp
     go :: LHSLiveness s' t' env1 env2 -> IdxSet env2 -> ReturnImplication env1 t
     go (LHSLivenessSingle m _) impliedBy
       | ZeroIdx `IdxSet.member` impliedBy =
-        case m of 
+        case m of
           Nothing -> ReturnLive
           Just impliedBy' -> ReturnImpliedBy $ IdxSet.drop impliedBy `IdxSet.union` impliedBy'
       | otherwise = ReturnImpliedBy $ IdxSet.drop impliedBy

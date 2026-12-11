@@ -64,7 +64,7 @@ dropNode (GPush g _) = g
 insertEdge :: Idx env s -> Idx env t -> edge s t -> Graph node edge env -> Graph node edge env
 insertEdge = insertEdgeWith const
 
--- | Inserts an edge in the graph. If the edge already exists, their labels will be combined 
+-- | Inserts an edge in the graph. If the edge already exists, their labels will be combined
 insertEdgeWith :: (edge s t -> edge s t -> edge s t) -> Idx env s -> Idx env t -> edge s t -> Graph node edge env -> Graph node edge env
 insertEdgeWith f i1 i2 edge (GPush g node) = case (i1, i2) of
   (SuccIdx j1, SuccIdx j2) -> insertEdgeWith f j1 j2 edge g `GPush` node
@@ -101,7 +101,7 @@ insertEdgesToWith f from to = insertCartesianEdgesWith
   from
   (partialEnvSingleton to Refl :: PartialEnv ((:~:) t') env)
 
--- Given two partial environments, adds 
+-- Given two partial environments, adds
 insertCartesianEdgesWith
   :: (forall s t. edge s t -> edge s t -> edge s t) -- Combine with existing edge, if needed
   -> (forall s t. from s -> to t -> edge s t) -- Construct the new edge
@@ -240,7 +240,7 @@ shortestPathGeneric startPoint earlyExit edgeDist graph startIdx =
           From -> shortestPathFromStep edgeDist graph dists
           To   -> shortestPathToStep   edgeDist graph dists
 
--- | One iteration of Bellman-Ford for shortestPathGeneric when start = From 
+-- | One iteration of Bellman-Ford for shortestPathGeneric when start = From
 shortestPathFromStep
   :: forall dist node edge env.
      (Show dist, Num dist, Ord dist)

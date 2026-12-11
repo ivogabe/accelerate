@@ -220,7 +220,7 @@ transform' (SyncSchedule _ simple schedule) = case schedule of
   PAtrace msg t -> TransformSchedule $ \fenv _ ctx ->
     case acquireSome fenv $ arrayDescriptorsIdxSet t of
       AcquireSome skip signals resolvers instr mapping'
-        | mapping <- mapping' SkipNone -> case ctx of 
+        | mapping <- mapping' SkipNone -> case ctx of
           CtxNormal dest
             | TupRsingle dest' <- dest ->
               case reindexArrayDescriptors (`prjPartial` mapping) t of

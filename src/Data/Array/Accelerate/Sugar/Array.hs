@@ -316,7 +316,7 @@ runQ $ do
   mapM mkTuple [2..16]
 
 #else
-  
+
 instance (Arrays x0, Arrays x1) => Arrays (x0, x1)
 instance (Arrays x0, Arrays x1, Arrays x2) => Arrays (x0, x1, x2)
 instance (Arrays x0, Arrays x1, Arrays x2, Arrays x3) =>
