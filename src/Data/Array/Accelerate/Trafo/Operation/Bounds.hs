@@ -246,7 +246,7 @@ boundsOptimizeExp env@(BoundsEnv _ _ zero _) expr = detectConst env $ case expr 
     | IntegralDict <- integralDict tp ->
       ( TupRsingle $ boundConst zero $ fromIntegral val
       , expr )
-  
+
   Const tp _ ->
     ( TupRsingle $ bottom zero tp
     , expr )
@@ -295,7 +295,7 @@ boundsOptimizeExp env@(BoundsEnv _ _ zero _) expr = detectConst env $ case expr 
     | (shBounds, sh') <- boundsOptimizeExp env sh
     , (TupRsingle ixBound, ix') <- boundsOptimizeExp env ix ->
       (fromIndex zero shr shBounds ixBound, FromIndex shr sh' ix')
-  
+
   ShapeSize shr sh -> bottomExpr $ ShapeSize shr (travE sh)
 
   Case _ [] (Just def) -> boundsOptimizeExp env def
@@ -303,7 +303,7 @@ boundsOptimizeExp env@(BoundsEnv _ _ zero _) expr = detectConst env $ case expr 
   Case tag alts def
     | (bounds, alts', def') <- caseAlts alts def ->
       (bounds, Case (travE tag) alts' def')
-  
+
   Cond c trueExp falseExp -> case travE c of
     -- Check if the condition is already known based on the bounds analysis
     Const _ 1 -> boundsOptimizeExp env trueExp
@@ -454,7 +454,7 @@ data OutputBounds benv s where
   OutputMut
     :: TermBounds (UniformEnv benv ()) t
     -> OutputBounds benv (Out sh t)
-  
+
   OutputNone
     :: OutputBounds benv s
 
@@ -477,7 +477,7 @@ envWriteArgs (arg :>: args) (output :>: outputs) env
       = env1{ boundsGraph =
           Graph.insertEdgesFromWith min idx (upper bound')
             $ Graph.insertEdgesToWith min (lower bound') idx
-            $ boundsGraph env1      
+            $ boundsGraph env1
         }
     go (TupRpair t1 t2) (TupRpair v1 v2) (TupRpair b1 b2) env1
       = go t1 v1 b1 $ go t2 v2 b2 env1

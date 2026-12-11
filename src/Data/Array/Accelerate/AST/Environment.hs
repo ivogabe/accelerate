@@ -29,7 +29,7 @@ module Data.Array.Accelerate.AST.Environment (
   (:>)(Weaken), (>:>), weakenId, weakenSucc, weakenSucc', weakenEmpty, weakenReplace,
   sink, (.>), sinkWithLHS, weakenWithLHS, substituteLHS,
   varsGet, varsGetVal, stripWithLhs,
-  
+
   Append,
 
   Subset(..), subsetKeep, subsetKeepAll, rnfSubset,

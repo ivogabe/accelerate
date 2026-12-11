@@ -1867,7 +1867,7 @@ index1' i = lift (Z :. fromIntegral i)
 --
 flatten :: forall sh e. (
 #ifdef ACCELERATE_INTERNAL_CHECKS
-  Typeable sh, 
+  Typeable sh,
 #endif
   Shape sh, Elt e) => Acc (Array sh e) -> Acc (Vector e)
 flatten a
@@ -2078,7 +2078,7 @@ concatOn dim xs ys =
 --
 filter :: (
 #ifdef ACCELERATE_INTERNAL_CHECKS
-  Typeable sh, 
+  Typeable sh,
 #endif
   Shape sh, Elt e)
        => (Exp e -> Exp Bool)
@@ -2098,7 +2098,7 @@ filter p arr = compact (map p arr) arr
 compact :: forall sh e. (
 #ifdef ACCELERATE_INTERNAL_CHECKS
   Typeable sh,
- 
+
 #endif
   Shape sh, Elt e)
         => Acc (Array (sh:.Int) Bool)
@@ -2183,10 +2183,10 @@ gatherIf
     -> Acc (Vector b)             -- ^ default values
     -> Acc (Vector b)             -- ^ source values
     -> Acc (Vector b)
-gatherIf from maskV pred defaults input = 
+gatherIf from maskV pred defaults input =
   zipWith3 f from maskV defaults
   where
-    -- Note that we only read from 'input' 
+    -- Note that we only read from 'input'
     f idx mask def = if pred mask then input ! I1 idx else def
 
 -- Scatter operations
@@ -2689,7 +2689,7 @@ awhileAndOne
   -> Acc a                           -- ^ initial value
   -> Acc a
 awhileAndOne condition step initial
-  -- 
+  --
   = asnd
   $ awhile
       afst

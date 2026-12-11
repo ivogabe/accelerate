@@ -408,7 +408,7 @@ compileKernelFun cluster args = case compileKernel @kernel cluster of
       prepareVars (TupRpair v1 v2) args' =
         prepareVars v1 $ prepareVars v2 args'
       prepareVars (TupRsingle v) args'
-        | Refl <- firstOrderSArgScalar @t @f (varType v) = 
+        | Refl <- firstOrderSArgScalar @t @f (varType v) =
           SArgScalar v :>: args'
 
       prepareBuffers :: forall m t f. Modifier m -> TypeR t -> GroundVars fenv (Buffers t) -> SArgs fenv f -> SArgs fenv (FirstOrderSArgsBuffers m (Buffers t) f)

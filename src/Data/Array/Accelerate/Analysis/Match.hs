@@ -99,7 +99,7 @@ matchPreOpenAcc matchAcc = match
 
     match (Manifest a1) (Manifest a2)
       = matchAcc a1 a2
-    
+
     match (Aassert msg1 c1 a1) (Aassert msg2 c2 a2)
       | Just Refl <- matchExp c1 c2
       , msg1 == msg2
@@ -768,7 +768,7 @@ matchPrimFun' PrimLOr                    PrimLOr                    = Just Refl
 matchPrimFun' PrimLNot                   PrimLNot                   = Just Refl
 
 matchPrimFun' (PrimCmp s c1)             (PrimCmp t c2)
-  | c1 == c2                                                       
+  | c1 == c2
   , Just Refl <- matchSingleType s t                                = Just Refl
 
 matchPrimFun' _ _
@@ -793,7 +793,7 @@ matchTypeR = matchTupR matchScalarType
 {-# INLINEABLE matchShapeType #-}
 matchShapeType :: forall s t. (
 #ifdef ACCELERATE_INTERNAL_CHECKS
-  Typeable s, Typeable t, 
+  Typeable s, Typeable t,
 #endif
   Sugar.Shape s, Sugar.Shape t) => Maybe (s :~: t)
 matchShapeType

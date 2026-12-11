@@ -159,7 +159,7 @@ data Skip env env' where
 -- Both data types have the same functionality, but different performance,
 -- similar to the difference between cons- and snoc-lists.
 -- Each analysis or transformation in the compiler would need to choose between
--- these two data types. 
+-- these two data types.
 -- To simplify this, we now only have Skip, and SkipSucc' is implemented as a
 -- pattern synonym over Skip.
 

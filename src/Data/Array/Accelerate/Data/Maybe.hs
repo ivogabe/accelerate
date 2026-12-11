@@ -55,7 +55,7 @@ import Prelude                                                      ( ($), (.) )
 #ifdef ACCELERATE_INTERNAL_CHECKS
 import Data.Typeable
 #endif
-  
+
 
 -- | Returns 'True' if the argument is 'Nothing'
 --
@@ -93,7 +93,7 @@ maybe d f = match \case
 --
 justs :: (
 #ifdef ACCELERATE_INTERNAL_CHECKS
-  Typeable sh, 
+  Typeable sh,
 #endif
   Shape sh, Slice sh, Elt a)
       => Acc (Array (sh:.Int) (Maybe a))

@@ -16,7 +16,7 @@ type Names = (M.Map String Var, M.Map Var String)
 type STN = State (Names, String)
 -- to avoid generating keywords, we simply prepend every name with an 'x'. This still leaves 26^254 options, more than enough!
 freshName' :: STN String
-freshName' = zoom _2 $ freshName "x" 
+freshName' = zoom _2 $ freshName "x"
 
 -- Iterates in the following order:
 -- ["", "a", .., "z", "aa", .., "za", "ab", .., "zz", "aaa", "baa", ...]

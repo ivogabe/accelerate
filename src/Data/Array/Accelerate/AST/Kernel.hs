@@ -110,7 +110,7 @@ data OpenKernelFun kernel env t where
     :: KernelArgR t r
     -> OpenKernelFun kernel (env, r) f
     -> OpenKernelFun kernel env (t -> f)
-  
+
   KernelFunBody
     :: kernel env
     -> OpenKernelFun kernel env ()
@@ -125,7 +125,7 @@ instance NFData' kernel => NFData' (OpenKernelFun kernel env) where
 
 rnfKernelArgR :: KernelArgR t r -> ()
 rnfKernelArgR (KernelArgRscalar tp)   = rnfScalarType tp
-rnfKernelArgR (KernelArgRbuffer m tp) = m `seq` rnfScalarType tp 
+rnfKernelArgR (KernelArgRbuffer m tp) = m `seq` rnfScalarType tp
 
 data NoKernelMetadata f = NoKernelMetadata
 

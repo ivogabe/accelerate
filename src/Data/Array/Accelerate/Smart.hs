@@ -1447,6 +1447,6 @@ formatPreExpOp = later $ \case
   ShapeSize{}   -> "ShapeSize"
   Foreign{}     -> "Foreign"
   Coerce{}      -> "Coerce"
-  Assert{}      -> "Assert" 
+  Assert{}      -> "Assert"
   Assume{}      -> "Assume"
 

@@ -1320,7 +1320,7 @@ class Assert a where
   -- fails.
   --
   assertMessage :: HasCallStack => Text -> (a -> Exp Bool) -> a -> a
-  
+
   -- | Informs the compiler that a certain property holds on the given value.
   -- The compiler may use this information to optimize the program.
   --

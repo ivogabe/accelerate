@@ -290,7 +290,7 @@ app2 zero f arg1 arg2 bound1 bound2 closed1 closed2 = case f of
   where
     withBounds :: TermBounds env t -> (TermBounds env t, OpenExp env' benv t)
     withBounds retBounds = (retBounds, PrimApp f $ Pair arg1 arg2)
-    
+
     bool :: t ~ PrimBool => (TermBounds env t, OpenExp env' benv t)
     bool = withBounds $ TupRsingle $ boundRange zero 0 1
 

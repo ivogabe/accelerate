@@ -531,7 +531,7 @@ rebuildArrayInstrOpenExp v = \case
     Coerce t1 t2 e           -> Coerce t1 t2 <$> travE e
     Assert msg e1 e2         -> Assert msg <$> travE e1 <*> travE e2
     Assume e1 e2             -> Assume <$> travE e1 <*> travE e2
-    
+
   where
     travE :: PreOpenExp arr env' t' -> f (PreOpenExp arr' env' t')
     travE = rebuildArrayInstrOpenExp v

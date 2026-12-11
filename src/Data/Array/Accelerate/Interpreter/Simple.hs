@@ -953,7 +953,7 @@ evalOpenExp pexp runarr env =
     Assert msg c e
       | toBool (evalE c)        -> evalE e
       | otherwise               -> errorWithoutStackTrace $ "\n*** Assertion failed: " ++ DT.unpack msg
-    
+
     Assume _ e                  -> evalE e
 
 runArrayInstr :: forall aenv a b. HasCallStack => Val aenv -> ArrayInstr aenv (a -> b) -> a -> b
