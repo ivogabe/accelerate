@@ -46,16 +46,20 @@ class IsSchedule sched where
 
   convertScheduleFun
     :: IsKernel kernel
-    => PartitionedAfun (KernelOperation kernel) () t -> sched kernel () (Scheduled sched t)
+    => KernelConfig kernel
+    -> PartitionedAfun (KernelOperation kernel) () t
+    -> sched kernel () (Scheduled sched t)
 
   callScheduledFun :: GFunctionR t -> IOFun (Scheduled sched t) -> FullIOFun t
 
 convertSchedule
   :: forall sched kernel t.
      (IsSchedule sched, IsKernel kernel)
-  => PartitionedAcc (KernelOperation kernel) () t -> sched kernel () (ScheduleOutput sched t -> ())
-convertSchedule acc
-  | Refl <- reprIsBody @sched $ groundsR acc = convertScheduleFun (Abody acc)
+  => KernelConfig kernel
+  -> PartitionedAcc (KernelOperation kernel) () t
+  -> sched kernel () (ScheduleOutput sched t -> ())
+convertSchedule config acc
+  | Refl <- reprIsBody @sched $ groundsR acc = convertScheduleFun config (Abody acc)
 
 type family Scheduled sched a where
   Scheduled sched (a -> b) = ScheduleInput  sched a -> Scheduled sched b

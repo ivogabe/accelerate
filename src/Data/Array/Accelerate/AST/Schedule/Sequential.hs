@@ -21,6 +21,7 @@ module Data.Array.Accelerate.AST.Schedule.Sequential (
 
 import Data.Array.Accelerate.AST.Exp
 import Data.Array.Accelerate.AST.Var
+import Data.Array.Accelerate.Error
 import Data.Array.Accelerate.Type
 import Data.Array.Accelerate.Representation.Array
 import Data.Array.Accelerate.Representation.Shape
@@ -144,7 +145,7 @@ instance IsSchedule SequentialSchedule where
   rnfSchedule (SequentialLam lhs f) = rnfLeftHandSide rnfGroundR lhs `seq` rnfSchedule f
   rnfSchedule (SequentialBody body) = rnfSchedule' body
 
-  convertScheduleFun = convertScheduleFun'
+  convertScheduleFun config = convertScheduleFun' config
 
   callScheduledFun (GFunctionRbody repr) f
     | Refl <- reprIsBody @SequentialSchedule repr = do
@@ -157,31 +158,43 @@ instance IsSchedule SequentialSchedule where
 
 convertScheduleFun'
   :: IsKernel kernel
-  => Partition.PartitionedAfun (KernelOperation kernel) env t -> SequentialSchedule kernel env (Scheduled SequentialSchedule t)
-convertScheduleFun' (Operation.Alam lhs f) = SequentialLam lhs $ convertScheduleFun' f
-convertScheduleFun' (Operation.Abody body)
-  | Refl <- reprIsBody @SequentialSchedule $ groundsR body = SequentialBody $ convertSchedule' body
+  => KernelConfig kernel
+  -> Partition.PartitionedAfun (KernelOperation kernel) env t
+  -> SequentialSchedule kernel env (Scheduled SequentialSchedule t)
+convertScheduleFun' config (Operation.Alam lhs f) = SequentialLam lhs $ convertScheduleFun' config f
+convertScheduleFun' config (Operation.Abody body)
+  | Refl <- reprIsBody @SequentialSchedule $ groundsR body = SequentialBody $ convertSchedule' config body
 
-convertSchedule' :: forall kernel env t. IsKernel kernel => Partition.PartitionedAcc (KernelOperation kernel) env t -> SeqSchedule kernel env t
-convertSchedule' (Operation.Exec op args)
-  | CompiledKernelFun kernel args' <- compileKernelFun @env @kernel op args = Exec (kernelMetadata kernel) kernel args'
-convertSchedule' (Operation.Return vars) = Return vars
-convertSchedule' (Operation.Manifest var) = Return $ TupRsingle var
-convertSchedule' (Operation.Compute expr) = Compute expr
-convertSchedule' (Operation.Alet lhs us bnd expr) = Alet lhs us (convertSchedule' bnd) (convertSchedule' expr)
-convertSchedule' (Operation.Alloc shr tp sh) = Alloc shr tp sh
-convertSchedule' (Operation.Use tp n buffer) = Use tp n buffer
-convertSchedule' (Operation.Unit var) = Unit var
-convertSchedule' (Operation.Acond var true false) = Acond var (convertSchedule' true) (convertSchedule' false)
-convertSchedule' (Operation.Awhile us condition step initial) = Awhile us (convertScheduleFun'' condition) (convertScheduleFun'' step) initial
-convertSchedule' (Operation.Aassert msg cond) = Alet (LeftHandSideWildcard TupRunit) TupRunit (Aassert msg cond) $ Compute $ Const scalarTypeWord8 0
-convertSchedule' (Operation.Aassume cond) = Alet (LeftHandSideWildcard TupRunit) TupRunit (Aassume cond) $ Compute $ Const scalarTypeWord8 0
-convertSchedule' (Operation.Fence _ next) = convertSchedule' next
-convertSchedule' Operation.Atrace{} = error "TODO WALL: NON-EXHAUSTIVE PATTERN MATCH"
+convertSchedule'
+  :: forall kernel env t.
+     IsKernel kernel
+  => KernelConfig kernel
+  -> Partition.PartitionedAcc (KernelOperation kernel) env t
+  -> SeqSchedule kernel env t
+convertSchedule' config (Operation.Exec op args)
+  | CompiledKernelFun kernel args' <- compileKernelFun @env @kernel config op args = Exec (kernelMetadata kernel) kernel args'
+convertSchedule' _      (Operation.Return vars) = Return vars
+convertSchedule' _      (Operation.Manifest var) = Return $ TupRsingle var
+convertSchedule' _      (Operation.Compute expr) = Compute expr
+convertSchedule' config (Operation.Alet lhs us bnd expr) = Alet lhs us (convertSchedule' config bnd) (convertSchedule' config expr)
+convertSchedule' _      (Operation.Alloc shr tp sh) = Alloc shr tp sh
+convertSchedule' _      (Operation.Use tp n buffer) = Use tp n buffer
+convertSchedule' _      (Operation.Unit var) = Unit var
+convertSchedule' config (Operation.Acond var true false) = Acond var (convertSchedule' config true) (convertSchedule' config false)
+convertSchedule' config (Operation.Awhile us condition step initial) = Awhile us (convertScheduleFun'' config condition) (convertScheduleFun'' config step) initial
+convertSchedule' _      (Operation.Aassert msg cond) = Alet (LeftHandSideWildcard TupRunit) TupRunit (Aassert msg cond) $ Compute $ Const scalarTypeWord8 0
+convertSchedule' _      (Operation.Aassume cond) = Alet (LeftHandSideWildcard TupRunit) TupRunit (Aassume cond) $ Compute $ Const scalarTypeWord8 0
+convertSchedule' config (Operation.Fence _ next) = convertSchedule' config next
+convertSchedule' _      Operation.Atrace{} = internalError "TODO: Implement Atrace in sequential schedule"
 
-convertScheduleFun'' :: forall kernel env t. IsKernel kernel => Partition.PartitionedAfun (KernelOperation kernel) env t -> SeqScheduleFun kernel env t
-convertScheduleFun'' (Operation.Alam lhs f) = Slam lhs $ convertScheduleFun'' f
-convertScheduleFun'' (Operation.Abody body) = Sbody $ convertSchedule' body
+convertScheduleFun''
+  :: forall kernel env t.
+     IsKernel kernel
+  => KernelConfig kernel
+  -> Partition.PartitionedAfun (KernelOperation kernel) env t
+  -> SeqScheduleFun kernel env t
+convertScheduleFun'' config (Operation.Alam lhs f) = Slam lhs $ convertScheduleFun'' config f
+convertScheduleFun'' config (Operation.Abody body) = Sbody $ convertSchedule' config body
 
 rnfSchedule' :: IsKernel kernel => SeqSchedule kernel env t -> ()
 rnfSchedule' (Exec metadata kernel args) = rnf' metadata `seq` rnf' kernel `seq` rnfSArgs args

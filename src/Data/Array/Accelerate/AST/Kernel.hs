@@ -33,10 +33,11 @@ import Data.Kind
 import Data.Typeable                                                ( (:~:)(..) )
 
 class (NFData' kernel, NFData' (KernelMetadata kernel)) => IsKernel kernel where
+  type KernelConfig    kernel :: Type -- ^ additional configuration needed to compile kernels
   type KernelOperation kernel :: IsFusible -> Type -> Type
   type KernelMetadata  kernel :: Type -> Type
 
-  compileKernel :: ExecCluster (KernelOperation kernel) args -> CompiledKernel kernel args
+  compileKernel :: KernelConfig kernel -> ExecCluster (KernelOperation kernel) args -> CompiledKernel kernel args
 
   kernelMetadata :: KernelFun kernel f -> KernelMetadata kernel f
   default kernelMetadata :: KernelMetadata kernel ~ NoKernelMetadata => KernelFun kernel f -> KernelMetadata kernel f

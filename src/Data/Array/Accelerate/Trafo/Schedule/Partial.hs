@@ -11,7 +11,7 @@
 --
 
 module Data.Array.Accelerate.Trafo.Schedule.Partial (
-  convertAccPartial, convertAfunPartial,
+  convertAccPartial,
   PartialSchedule(..), PartialScheduleFun,
   PrePartialSchedule(..), PrePartialScheduleFun(..),
   Parallelism(..),
@@ -41,7 +41,7 @@ import Data.Array.Accelerate.Trafo.Substitution
 import Data.Array.Accelerate.Trafo.Exp.Substitution
 import Data.Array.Accelerate.Type
 import qualified Data.Array.Accelerate.AST.IdxSet           as IdxSet
-import Data.Array.Accelerate.AST.Partitioned (PartitionedAcc, PartitionedAfun, ExecCluster)
+import Data.Array.Accelerate.AST.Partitioned (PartitionedAcc, ExecCluster)
 import qualified Data.Array.Accelerate.AST.Partitioned as C
 import Data.Text (Text)
 import Data.Kind
@@ -55,12 +55,8 @@ import Data.Functor.Identity
 -- decide whether the binding and body of a let-binding should be executed
 -- in parallel or sequentially.
 -- When implemention a schedule, this module may provide a good first step.
-convertAccPartial :: IsKernel kernel => PartitionedAcc (KernelOperation kernel) env t -> SyncSchedule kernel env t
-convertAccPartial = analyseSyncEnv . rebuild 50 . toPartial
-
-convertAfunPartial :: IsKernel kernel => PartitionedAfun (KernelOperation kernel) env f -> SyncScheduleFun kernel env f
-convertAfunPartial (C.Alam lhs f) = Plam lhs $ convertAfunPartial f
-convertAfunPartial (C.Abody body) = Pbody $ convertAccPartial body
+convertAccPartial :: IsKernel kernel => KernelConfig kernel -> PartitionedAcc (KernelOperation kernel) env t -> SyncSchedule kernel env t
+convertAccPartial config = analyseSyncEnv . rebuild 50 . toPartial config
 
 -- Sync environment
 type SyncEnv = PartialEnv Sync
@@ -351,10 +347,11 @@ data CompiledKernelFun kenv fenv kernel where
 compileKernelFun
   :: forall fenv kernel args.
      IsKernel kernel
-  => ExecCluster (KernelOperation kernel) args
+  => KernelConfig kernel
+  -> ExecCluster (KernelOperation kernel) args
   -> Args fenv args
   -> CompiledKernelFun () fenv kernel
-compileKernelFun cluster args = case compileKernel @kernel cluster of
+compileKernelFun config cluster args = case compileKernel @kernel config cluster of
   CompactedKernel f ->
     let
       vars = argsVars args
@@ -431,39 +428,48 @@ compileKernelFun cluster args = case compileKernel @kernel cluster of
     in
       CompiledKernelFun (go sargs) sargs
 
-toPartial :: IsKernel kernel => PartitionedAcc (KernelOperation kernel) env t -> PartialSchedule kernel env t
-toPartial = snd . toPartial' (TupRsingle Shared)
+toPartial
+  :: IsKernel kernel
+  => KernelConfig kernel
+  -> PartitionedAcc (KernelOperation kernel) env t
+  -> PartialSchedule kernel env t
+toPartial config = snd . toPartial' config (TupRsingle Shared)
 
-toPartial' :: IsKernel kernel => Uniquenesses t -> PartitionedAcc (KernelOperation kernel) env t -> (IdxSet env, PartialSchedule kernel env t)
-toPartial' us = \case
+toPartial'
+  :: IsKernel kernel
+  => KernelConfig kernel
+  -> Uniquenesses t
+  -> PartitionedAcc (KernelOperation kernel) env t
+  -> (IdxSet env, PartialSchedule kernel env t)
+toPartial' config us = \case
   C.Exec cluster args
-    | CompiledKernelFun kernel sargs <- compileKernelFun cluster args ->
+    | CompiledKernelFun kernel sargs <- compileKernelFun config cluster args ->
         ( IdxSet.fromList $ sargBufferVars sargs
         , PartialSchedule $ PExec kernel sargs )
   C.Return vars ->
     ( IdxSet.fromVarList $ filter isBuffer $ flattenTupR vars
     , returnValues (toPartialReturn us vars) $ PartialSchedule $ PReturnEnd $ unitTupleForVars vars )
-  C.Manifest var -> toPartial' us (C.Return $ TupRsingle var)
+  C.Manifest var -> toPartial' config us (C.Return $ TupRsingle var)
   C.Compute expr ->
     ( IdxSet.fromList $ mapMaybe (\(Exists a) -> instrToSync a) $ arrayInstrsInExp expr
     , PartialSchedule $ PCompute expr )
   C.Alet lhs usBnd bnd body
-    | (bndFree, bnd') <- toPartial' usBnd bnd
-    , (bodyFree, body') <- toPartial' us body ->
+    | (bndFree, bnd') <- toPartial' config usBnd bnd
+    , (bodyFree, body') <- toPartial' config us body ->
       ( bndFree `IdxSet.union` IdxSet.drop' lhs bodyFree
       , PartialSchedule $ PLet Parallel lhs usBnd bnd' body' )
   C.Alloc shr tp sh -> simple $ PAlloc shr tp sh
   C.Use tp sz buf -> simple $ PUse tp sz buf
   C.Unit var -> simple $ PUnit var
   C.Acond var true false
-    | (trueFree, true') <- toPartial' us true
-    , (falseFree, false') <- toPartial' us false ->
+    | (trueFree, true') <- toPartial' config us true
+    , (falseFree, false') <- toPartial' config us false ->
       ( trueFree `IdxSet.union` falseFree
       , PartialSchedule $ PAcond var true' false' )
   C.Awhile us' (C.Alam lhsC (C.Abody cond)) (C.Alam lhsS (C.Abody step)) initial
     | DeclareVars lhs _ vars <- declareVars $ lhsToTupR lhsC
-    , (condFree, cond') <- toPartial' (TupRsingle Shared) $ weaken (weakenToFullLHS lhs lhsC) cond
-    , (stepFree, step') <- toPartial' (TupRsingle Shared) $ weaken (weakenSucc' $ weakenToFullLHS lhs lhsS) step
+    , (condFree, cond') <- toPartial' config (TupRsingle Shared) $ weaken (weakenToFullLHS lhs lhsC) cond
+    , (stepFree, step') <- toPartial' config (TupRsingle Shared) $ weaken (weakenSucc' $ weakenToFullLHS lhs lhsS) step
     , fn <- PartialSchedule $ PLet Sequential (LeftHandSideSingle (GroundRscalar scalarType)) (TupRsingle Shared) cond'
         $ PartialSchedule $ PAcond (Var scalarType ZeroIdx)
           (PartialSchedule $ PContinue step')
@@ -476,9 +482,9 @@ toPartial' us = \case
   C.Aassert msg cond ->
     ( IdxSet.fromList $ mapMaybe (\(Exists a) -> instrToSync a) $ arrayInstrsInExp cond
     , PartialSchedule $ PAssert msg cond )
-  C.Aassume _ -> toPartial' us $ C.Compute $ Const scalarTypeWord8 0 -- Assumptions are removed at this point
+  C.Aassume _ -> toPartial' config us $ C.Compute $ Const scalarTypeWord8 0 -- Assumptions are removed at this point
   C.Fence deps next
-    | (nextFree, next') <- toPartial' us next ->
+    | (nextFree, next') <- toPartial' config us next ->
       ( deps `IdxSet.union` nextFree
       , PartialSchedule $ PFence deps next' )
   where

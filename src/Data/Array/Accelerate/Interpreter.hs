@@ -405,10 +405,10 @@ instance PrettyOperation InterpretOp where
   -- prettyOperation (IAppend _ _) = "append"
   prettyOperation IPermuteUnique{} = error "TODO WALL: NON-EXHAUSTIVE PATTERN MATCH"
 
-instance Execute UniformScheduleFun InterpretKernel where
-  data Linked UniformScheduleFun InterpretKernel t = InterpretLinked (UniformScheduleFun InterpretKernel () t)
-  linkAfunSchedule = InterpretLinked
-  executeAfunSchedule _ (InterpretLinked sched) = executeScheduleFun Empty sched
+instance Execute Interpreter UniformScheduleFun InterpretKernel where
+  data Linked Interpreter UniformScheduleFun InterpretKernel t = InterpretLinked (UniformScheduleFun InterpretKernel () t)
+  linkAfunSchedule _ = InterpretLinked
+  executeAfunSchedule _ _ (InterpretLinked sched) = executeScheduleFun Empty sched
 
 executeScheduleFun :: Val env -> UniformScheduleFun InterpretKernel env t -> IOFun t
 executeScheduleFun env (S.Sbody schedule) = executeSchedule env schedule

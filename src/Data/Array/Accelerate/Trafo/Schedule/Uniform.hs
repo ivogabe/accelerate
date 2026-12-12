@@ -60,7 +60,7 @@ instance ConvertRC rc => IsSchedule (UniformScheduleFun' rc) where
   type ScheduleInput  (UniformScheduleFun' rc) a = Input a
   type ScheduleOutput (UniformScheduleFun' rc) a = Output a
 
-  convertScheduleFun = convertRC . transformAfun @rc
+  convertScheduleFun config = convertRC . transformAfun @rc config
 
   rnfSchedule = rnfScheduleFun'
 
@@ -113,9 +113,10 @@ instance ConvertRC rc => IsSchedule (UniformScheduleFun' rc) where
 
 transformAfun
   :: forall rc kernel f. IsKernel kernel
-  => PartitionedAfun (KernelOperation kernel) () f
+  => KernelConfig kernel
+  -> PartitionedAfun (KernelOperation kernel) () f
   -> UniformScheduleFun kernel () (Scheduled (UniformScheduleFun' rc) f)
-transformAfun afun = simplify $ stronglyLiveVariablesFun $ simplify $ stronglyLiveVariablesFun $ simplify $ stronglyLiveVariablesFun $ makeFunSpawnClosed $ funConstruct (go FEnvEnd afun) weakenId BEmpty
+transformAfun config afun = simplify $ stronglyLiveVariablesFun $ simplify $ stronglyLiveVariablesFun $ simplify $ stronglyLiveVariablesFun $ makeFunSpawnClosed $ funConstruct (go FEnvEnd afun) weakenId BEmpty
   where
     go
       :: FutureEnv fenv genv
@@ -126,7 +127,7 @@ transformAfun afun = simplify $ stronglyLiveVariablesFun $ simplify $ stronglyLi
       = buildFunLam lhs' $ go env' f
     go env (C.Abody body)
       | Refl <- reprIsBody @(UniformScheduleFun' rc) $ groundsR body
-      , schedule <- convertAccPartial body
+      , schedule <- convertAccPartial config body
       , DeclareOutput skip lhs dest <- declareOutput $ groundsR body
       = buildFunLam lhs $ buildFunBody $
           transformSub (fenvFSkipMany skip env) Parallel (CtxNormal $ dest SkipNone) schedule

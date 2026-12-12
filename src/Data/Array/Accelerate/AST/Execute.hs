@@ -23,15 +23,24 @@ import Data.Array.Accelerate.AST.Schedule
 import Data.Array.Accelerate.Representation.Ground
 import Data.Kind
 
-class Execute sched kernel where
-  data Linked sched kernel :: Type -> Type
+class Execute target sched kernel where
+  data Linked target sched kernel :: Type -> Type
   -- For a backend that doesn't require a linking stage,
   -- one can directly store a schedule in the Linked data type.
   -- data Linked sched kernel t = MyBackendLinked (sched kernel () t)
 
-  linkAfunSchedule :: sched kernel () t -> Linked sched kernel t
+  linkAfunSchedule :: target -> sched kernel () t -> Linked target sched kernel t
 
-  executeAfunSchedule :: GFunctionR t -> Linked sched kernel (Scheduled sched t) -> IOFun (Scheduled sched t)
+  executeAfunSchedule :: target -> GFunctionR t -> Linked target sched kernel (Scheduled sched t) -> IOFun (Scheduled sched t)
 
-executeAfun :: forall sched kernel t. (IsSchedule sched, Execute sched kernel) => GFunctionR t -> Linked sched kernel (Scheduled sched t) -> IOFun t
-executeAfun repr sched = flattenIOFun repr $ callScheduledFun @sched repr $ executeAfunSchedule @sched @kernel repr sched
+executeAfun
+  :: forall target sched kernel t.
+     (IsSchedule sched, Execute target sched kernel)
+  => target
+  -> GFunctionR t
+  -> Linked target sched kernel (Scheduled sched t)
+  -> IOFun t
+executeAfun target repr sched
+  = flattenIOFun repr
+  $ callScheduledFun @sched repr
+  $ executeAfunSchedule @target @sched @kernel target repr sched

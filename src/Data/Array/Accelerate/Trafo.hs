@@ -16,7 +16,7 @@ module Data.Array.Accelerate.Trafo (
   -- * HOAS -> de Bruijn conversion
   -- ** Array functions
   Afunction, ArraysFunctionR,
-  convertAfun, convertAfunWith,
+  convertAfunWith,
   Trafo,
 
   -- ** Sequence computations
@@ -26,7 +26,7 @@ module Data.Array.Accelerate.Trafo (
   Function, EltFunctionR,
   convertExp, convertFun,
 
-  inspectCompiler', convertAfunWithObj,
+  inspectCompiler',
 ) where
 
 import Data.Array.Accelerate.Sugar.Elt                    ( EltR )
@@ -67,8 +67,7 @@ import Data.String (fromString)
 import Data.Char (toUpper)
 import Data.Array.Accelerate.Pretty.Print (configPlain, Val (Empty))
 
-import Data.Array.Accelerate.Trafo.Partitioning.ILP.Encoding (Objective(..))
-import Data.Array.Accelerate.Trafo.Partitioning.ILP (FusionType(..), defaultObjective)
+import Data.Array.Accelerate.Trafo.Partitioning.ILP (defaultObjective)
 import Control.Monad.Trans.Writer (runWriter, Writer, writer)
 import Control.Monad ((>=>))
 import Data.Array.Accelerate.Trafo.Operation.Bounds
@@ -76,9 +75,10 @@ import Data.Array.Accelerate.Trafo.Operation.Bounds
 inspectCompiler'
   :: forall sched kernel f.
      (Afunction f, Trafo sched kernel)
-  => f
+  => KernelConfig kernel
+  -> f
   -> String
-inspectCompiler' = snd . convertAfunFullOptions @sched @kernel defaultOptions defaultObjective Pretty.renderForTerminal
+inspectCompiler' kernelCfg = snd . convertAfunFullOptions @sched @kernel defaultOptions kernelCfg Pretty.renderForTerminal
 
 -- HOAS -> de Bruijn conversion
 -- ----------------------------
@@ -90,37 +90,26 @@ inspectCompiler' = snd . convertAfunFullOptions @sched @kernel defaultOptions de
 -- separately. Instead, we now always run the transformation via Afunction, as
 -- an Acc is also a Afunction (without arguments).
 --
-convertAfun
-  :: forall sched kernel f.
-     (Afunction f, Trafo sched kernel)
-  => f
-  -> sched kernel () (Scheduled sched (LoweredAfun (ArraysFunctionR f)))
-convertAfun = convertAfunWith defaultOptions
-
 convertAfunWith
   :: forall sched kernel f.
      (Afunction f, Trafo sched kernel)
   => Config
+  -> KernelConfig kernel
   -> f
   -> sched kernel () (Scheduled sched (LoweredAfun (ArraysFunctionR f)))
-convertAfunWith config = fst . convertAfunFullOptions config defaultObjective (const ())
-
-convertAfunWithObj
-  :: forall sched kernel f.
-     (Afunction f, Trafo sched kernel)
-  => Objective
-  -> f
-  -> sched kernel () (Scheduled sched (LoweredAfun (ArraysFunctionR f)))
-convertAfunWithObj obj = fst . convertAfunFullOptions defaultOptions (Fusion obj) (const ())
+convertAfunWith config kernelCfg = fst . convertAfunFullOptions config kernelCfg (const ())
 
 type Trafo sched kernel = (LowerAcc (KernelOperation kernel), Operation.SimplifyOperation (KernelOperation kernel), Operation.SLVOperation (KernelOperation kernel), OperationBounds (KernelOperation kernel), Partitioning.MakesILP (KernelOperation kernel), Partitioned.SetOpIndices (KernelOperation kernel), Pretty.PrettyOperation (KernelOperation kernel), Pretty.PrettyKernel kernel, IsSchedule sched, IsKernel kernel, Pretty.PrettySchedule sched)
 
 convertAfunFullOptions
   :: forall sched kernel f m.
      (Monoid m, Afunction f, Trafo sched kernel)
-  => Config -> FusionType -> (Pretty.Adoc -> m)
-  -> f -> (sched kernel () (Scheduled sched (LoweredAfun (ArraysFunctionR f))), m)
-convertAfunFullOptions config ft pprint f = runWriter $
+  => Config
+  -> KernelConfig kernel
+  -> (Pretty.Adoc -> m)
+  -> f
+  -> (sched kernel () (Scheduled sched (LoweredAfun (ArraysFunctionR f))), m)
+convertAfunFullOptions config kernelCfg pprint f = runWriter $
   (   phase'' "sharing-recovery"    (Sharing.convertAfunWith config)                                (Pretty.prettyPreOpenAfun configPlain prettyOpenAcc Empty)
   >=> phase'' "array-split-lets"    LetSplit.convertAfun                                            (Pretty.prettyPreOpenAfun configPlain prettyOpenAcc Empty)
   >=> phase'' "lowering"            (Operation.simplifyFun . Operation.simplifyFun . lowerAfun)      Pretty.prettyAfun
@@ -129,9 +118,11 @@ convertAfunFullOptions config ft pprint f = runWriter $
   >=> phase'' "array-fusion"        (Operation.simplifyFun . NewNewFusion.convertAfunWith config ft) Pretty.prettyAfun
   >=> phase'' "partition-live-vars" (Operation.simplifyFun . Operation.stronglyLiveVariablesFun)     Pretty.prettyAfun
   -- TODO: Should we do boundsOptimizeAfun again?
-  >=> (\x -> let y = phase' "codegen" rnfSchedule convertScheduleFun x in writer (y, pprint $ vsep ["CODEGEN", Pretty.prettySchedule y]))
+  >=> (\x -> let y = phase' "codegen" rnfSchedule (convertScheduleFun kernelCfg) x in writer (y, pprint $ vsep ["CODEGEN", Pretty.prettySchedule y]))
   ) f
   where
+    ft = defaultObjective
+
     phase'' :: NFData b => String -> (a -> b) -> (b -> Pretty.Adoc) -> a -> Writer m b
     phase'' name g pp a = let b = phase name g a in writer (b, pprint $ Pretty.vsep [fromString $ map toUpper name, pp b, mempty, mempty])
 
