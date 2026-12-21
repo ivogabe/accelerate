@@ -137,14 +137,15 @@ jobs:
         # <https://github.com/haskell/cabal/issues/8725>
         run: cabal haddock all $CABAL_OPTS --disable-documentation
 
-# TODO enable tests when interpeter fixed
-#      - name: "Test doctest (Linux, release)"
-#        if: runner.os == 'Linux' && matrix.mode == 'release'
-#        run: cabal test doctest $CABAL_OPTS
-#
-#      - name: "Test nofib (!Windows, release)"
-#        if: runner.os != 'Windows' && matrix.mode == 'release'
-#        run: cabal test nofib-interpreter $CABAL_OPTS
+      # TODO enable doctest when fixed
+      # <https://github.com/AccelerateHS/accelerate/issues/598>
+      # - name: "Test doctest (Linux, release)"
+      #   if: runner.os == 'Linux' && matrix.mode == 'release'
+      #   run: cabal test doctest $CABAL_OPTS
+
+      - name: "Test nofib (!Windows, release)"
+        if: runner.os != 'Windows' && matrix.mode == 'release'
+        run: cabal test nofib-interpreter $CABAL_OPTS
 
   stack:
     name: "Stack: GHC ${{ matrix.ghc }} on ${{ matrix.runner }}"
