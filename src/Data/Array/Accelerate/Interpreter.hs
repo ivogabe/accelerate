@@ -2,7 +2,6 @@
 {-# LANGUAGE TemplateHaskell #-}
 {-# LANGUAGE TypeFamilies    #-}
 
-{-# OPTIONS_GHC -Wno-name-shadowing #-}
 {-# OPTIONS_HADDOCK prune #-}
 -- |
 -- Module      : Data.Array.Accelerate.Interpreter
@@ -20,636 +19,64 @@
 --
 
 module Data.Array.Accelerate.Interpreter (
-  module Data.Array.Accelerate.Interpreter,
-  UniformScheduleFun
+  Acc, Arrays,
+  Afunction, AfunctionR,
+
+  run,  runWith,
+  run1, run1With,
+  runN, runNWith,
+
+  Async,
+  wait, poll,
+
+  runAsync,  runAsyncWith,
+  run1Async, run1AsyncWith,
+  runNAsync, runNAsyncWith,
+  
+  Interpreter,
+  SequentialSchedule,
+  InterpretKernel,
 ) where
 
-import Prelude                                                      hiding (take, (!!), sum, Either(..) )
-import Data.Array.Accelerate.AST.Partitioned
-import Data.Array.Accelerate.AST.Kernel
-import Data.Array.Accelerate.Trafo.Lowering
-import qualified Data.Array.Accelerate.Debug.Internal as Debug
-import Data.Array.Accelerate.Representation.Array
-import Data.Array.Accelerate.Error
+import Prelude                                                      hiding (take, (!!), sum)
 import Data.Array.Accelerate.Analysis.Hash.Exp ( intHost, hashQ )
 import Data.Array.Accelerate.Analysis.Hash.Operation
-import Data.Array.Accelerate.Representation.Ground
-import Data.Array.Accelerate.Representation.Type
-import Data.Array.Accelerate.Representation.Shape
-import Data.Array.Accelerate.AST.Environment hiding (prjVars)
-import Data.Array.Accelerate.Type
-import Data.Primitive.Vec
-import Data.Primitive.Types
-import Data.Primitive.ByteArray
-import Formatting hiding (int)
-import Data.Text.Lazy.Builder
-import Data.Array.Accelerate.Representation.Elt
-import Data.Array.Accelerate.Representation.Vec
-import Data.Array.Accelerate.Trafo.Exp.Substitution
-import Unsafe.Coerce (unsafeCoerce)
-import Control.Monad.ST
-import Data.Bits
-import Data.Array.Accelerate.Backend
 import Data.Array.Accelerate.Array.Buffer
+import Data.Array.Accelerate.AST.Environment hiding (prjVars)
+import Data.Array.Accelerate.AST.Kernel
+import Data.Array.Accelerate.AST.Partitioned
+import Data.Array.Accelerate.AST.Schedule
+import Data.Array.Accelerate.AST.Schedule.Sequential (SequentialSchedule)
+import qualified Data.Array.Accelerate.AST.Schedule.Sequential as S
+import Data.Array.Accelerate.Backend
+import Data.Array.Accelerate.Error
 import Data.Array.Accelerate.Pretty.Operation (prettyExecute)
 import Data.Array.Accelerate.Pretty.Partitioned ()
-import Data.Array.Accelerate.AST.Idx
-import Data.Array.Accelerate.AST.LeftHandSide (LeftHandSide (LeftHandSideUnit))
-import Data.Array.Accelerate.AST.Schedule
+import Data.Array.Accelerate.Pretty.Schedule.Sequential ()
+import Data.Array.Accelerate.Representation.Array
+import Data.Array.Accelerate.Representation.Elt
+import Data.Array.Accelerate.Representation.Ground
+import Data.Array.Accelerate.Representation.Shape
+import Data.Array.Accelerate.Representation.Type
+import Data.Array.Accelerate.Representation.Vec
+import Data.Array.Accelerate.Smart (Acc)
+import Data.Array.Accelerate.Sugar.Array (Arrays)
+import Data.Array.Accelerate.Trafo.Operation.Bounds
+import Data.Array.Accelerate.Trafo.Partitioning.ILP.Graph (LabelledArgOp(..))
+import Data.Array.Accelerate.Trafo.Partitioning.ILP.Labels (LabelledArg(..))
+import Data.Array.Accelerate.Trafo.Sharing ( Afunction, AfunctionR, AfunctionAsyncR )
+import Data.Array.Accelerate.Type
 
-import Control.Concurrent (forkIO)
-import Data.IORef
 import Control.Concurrent.MVar
-
-import Data.Array.Accelerate.AST.Schedule.Uniform (UniformScheduleFun)
-import Data.Array.Accelerate.Trafo.Schedule.Uniform ()
-import Data.Array.Accelerate.Pretty.Schedule.Uniform ()
-import qualified Data.Array.Accelerate.AST.Schedule.Uniform as S
-import qualified Data.Map as M
-import Control.Monad (when)
-import Data.Array.Accelerate.Trafo.Var (DeclareVars(DeclareVars), declareVars)
-import Data.Array.Accelerate.Trafo.Operation.Substitution (alet, aletUnique, weaken, LHS (LHS), mkLHS)
-import Data.Map (Map)
-import qualified Data.Text as T
+import Control.Monad (when, unless)
+import Control.Monad.ST
+import Data.Bits
 import Data.Functor.Identity
-import System.IO.Unsafe (unsafePerformIO)
-
-data Interpreter
--- instance Backend Interpreter where
---   type Schedule Interpreter = UniformScheduleFun
---   type Kernel Interpreter = InterpretKernel
-
-
-(!?!) :: (Ord a1, Show a1, Show a2) => Map a1 a2 -> a1 -> a2
-map !?! key = case map M.!? key of
-  Just x -> x
-  Nothing -> error ("error: map "<> show map <> "does not contain key " <> show key)
-
-
-
--- we can implement stencils using clamp, mirror or wrap with backpermute and zipwith(map), but for stencils using function we need a little extra.
-data InterpretOp (f :: IsFusible) args where
-  IMap         :: InterpretOp Fusible (Fun' (s -> t)    -> In sh s -> Out sh  t -> ())
-  IBackpermute :: InterpretOp Fusible (Fun' (sh' -> sh) -> In sh t -> Out sh' t -> ())
-  -- -- backpermute which doesn't error when the target index is out of bounds, but then evaluates the other function like a `generate` at the target index.
-  -- -- Generalisation of a 'backpermute with default', but not as general as a generate
-  -- IBackpermuteOr :: InterpretOp (Fun' (sh' -> sh) -> Fun' (sh -> t) -> In sh t -> Out sh' t -> ())
-  IGenerate    :: InterpretOp Fusible (Fun' (sh -> t)              -> Out sh  t -> ())
-  IPermute     :: InterpretOp Fusible (Fun' (e -> e -> e)
-                              -> Mut sh' e
-                              -> In sh (PrimMaybe (sh', e))
-                              -> ())
-  IPermuteUnique::InterpretOp Fusible (Mut sh' e
-                              -> In sh (PrimMaybe (sh', e))
-                              -> ())
-  -- The interpreter doesn't have 'communication' with other 'threads' like the other backends do, to simulate cooperative scan/fold we use an IORef instead
-  IFold1       :: IORef (Map Int e) -> InterpretOp Fusible (Fun' (e -> e -> e) -> In (sh, Int) e -> Out sh e -> ())
-  IScan1      :: Direction -> IORef (Map Int e) -> InterpretOp Fusible (Fun' (e -> e -> e) -> In (sh, Int) e -> Out (sh, Int) e -> ())
-  -- append a number of elements to the left or right of each innermost row using the generate function
-  -- IAppend :: Side -> Int -> InterpretOp (Fun' ((sh, Int) -> e) -> In (sh, Int) e -> Out (sh, Int) e -> ())
-
-instance LowerAcc InterpretOp where
-  mkMap         a b c   = Exec (ExecOp FusibleR IMap)         (a :>: b :>: c :>:       ArgsNil)
-  mkBackpermute a b c   = Exec (ExecOp FusibleR IBackpermute) (a :>: b :>: c :>:       ArgsNil)
-  mkGenerate    a b     = Exec (ExecOp FusibleR IGenerate)    (a :>: b :>:             ArgsNil)
-  mkPermute     (Just a) b c = Exec (ExecOp FusibleR IPermute) (a :>: b :>: c :>: ArgsNil)
-  mkPermute     Nothing  b c = Exec (ExecOp FusibleR IPermuteUnique) (b :>: c :>: ArgsNil)
-  mkFold        a Nothing b c = Exec (ExecOp FusibleR $ IFold1 $ unsafePerformIO $ newIORef mempty) (a :>: b :>: c :>:       ArgsNil)
-  -- we lower a Fold with seed element into a Fold1 followed by a map which prepends the seed
-  mkFold a@(ArgFun f) (Just (ArgExp seed)) b@(ArgArray In _ _ _) c@(ArgArray _ arr'@(ArrayR shr tp) sh' _)
-    | DeclareVars lhsTemp wTemp kTemp <- declareVars $ buffersR tp =
-      aletUnique lhsTemp (lowerAlloc arr' $ groundToExpVar (shapeType shr) sh') $
-        alet LeftHandSideUnit
-          (mkFold (weaken wTemp a) Nothing (weaken wTemp b) (ArgArray Out arr' (weakenVars wTemp sh') (kTemp weakenId))) $
-          case mkLHS tp of
-            LHS lhs vars ->
-              mkMap
-                (ArgFun $
-                  Lam lhs $ Body $ (\f -> apply2 tp f (weakenThroughReindex wTemp reindexExp $
-                    weakenE weakenEmpty seed) (expVars vars)) $ weakenThroughReindex wTemp reindexExp f)
-                (ArgArray In arr' (weakenVars wTemp sh') (kTemp weakenId))
-                (weaken wTemp c)
-  -- mkScan dir a Nothing b c = Exec (IScan1 dir $ unsafePerformIO $ newIORef mempty) (a :>: b :>: c :>: ArgsNil)
-  -- mkScan _ _ _ _ _ = error "exclusive scan not implemented"
-  -- we lower a Scan with seed into a scan1 followed by a map followed by an append
-  -- mkScan dir comb (Just (ArgExp seed)) i@(ArgArray In arr@(ArrayR shr tp) sh _) o
-  --   | DeclareVars lhsTemp1 wTemp  kTemp1 <- declareVars $ buffersR tp
-  --   , DeclareVars lhsTemp2 wTemp2 kTemp2 <- declareVars $ buffersR tp
-  --   , wTemp1 <- wTemp2 .> wTemp =
-  --     aletUnique lhsTemp1 (lowerAlloc arr $ groundToExpVar (shapeType shr) sh) $
-  --       aletUnique lhsTemp2 (lowerAlloc arr $ groundToExpVar (shapeType shr) $ weakenVars wTemp sh) $
-  --         alet LeftHandSideUnit
-  --           (alet LeftHandSideUnit
-  --             (mkScan dir (weaken wTemp1 comb) Nothing (weaken wTemp1 i) (ArgArray Out arr (weakenVars wTemp1 sh) (kTemp1 wTemp2)))
-  --             (mkMap (ArgFun $ case mkLHS tp of
-  --                     LHS lhs vars ->
-  --                       Lam lhs $ Body $ (\f -> apply2 tp f (weakenThroughReindex wTemp1 reindexExp $
-  --                         weakenE weakenEmpty seed) (expVars vars)) $ weakenThroughReindex wTemp1 reindexExp $ (\(ArgFun f) -> f) comb)
-  --                    (ArgArray In  arr (weakenVars wTemp1 sh) (kTemp1 wTemp2))
-  --                    (ArgArray Out arr (weakenVars wTemp1 sh) (kTemp2 weakenId)))) $
-  --           mkAppend
-  --             (case dir of
-  --               LeftToRight -> Left
-  --               RightToLeft -> Right)
-  --             1
-  --             (ArgFun $ Lam (LeftHandSideWildcard $ shapeType shr) $ Body $ weakenThroughReindex wTemp1 reindexExp seed)
-  --             (ArgArray In arr (weakenVars wTemp1 sh) (kTemp2 weakenId))
-  --             (weaken wTemp1 o)
-
-            -- mkBackpermuteOr
-            --   (case dir of
-            --     -- The easy direction: identity backpermute, the default case will trigger on the last element
-            --     RightToLeft -> case mkLHS (shapeType shr) of
-            --       LHS lhs vars ->
-            --         ArgFun $ Lam lhs $
-            --           Body $ expVars vars
-            --     -- The difficult direction: backpermute does a +1, the default case will trigger on the first element
-            --     LeftToRight -> case mkLHS (shapeType shr') of
-            --       LHS lhs vars ->
-            --         ArgFun $ Lam (lhs `LeftHandSidePair` LeftHandSideSingle scalarTypeInt) $
-            --           Body $ Pair (expVars $ weakenVars (weakenSucc' weakenId) vars) (PrimApp (PrimMin $ NumSingleType $ IntegralNumType TypeInt) $ Pair (Evar (Var scalarTypeInt ZeroIdx)) (Const scalarTypeInt 1))
-            --   )
-
-instance EncodeOperation InterpretOp where
-  encodeOperation IMap                 = intHost $(hashQ ("Map" :: String))
-  encodeOperation IBackpermute         = intHost $(hashQ ("Backpermute" :: String))
-  encodeOperation IGenerate            = intHost $(hashQ ("Generate" :: String))
-  encodeOperation IPermute             = intHost $(hashQ ("Permute" :: String))
-  encodeOperation (IFold1 _)           = intHost $(hashQ ("Fold1" :: String))
-  encodeOperation (IScan1 LeftToRight _) = intHost $(hashQ ("Scanl1" :: String))
-  encodeOperation (IScan1 RightToLeft _) = intHost $(hashQ ("Scanr1" :: String))
-  -- encodeOperation (IAppend Left  n)    = intHost $(hashQ ("Appendl" :: String)) <> intHost n
-  -- encodeOperation (IAppend Right n)    = intHost $(hashQ ("Appendr" :: String)) <> intHost n
-  encodeOperation IPermuteUnique{}     = error "TODO WALL: NON-EXHAUSTIVE PATTERN MATCH"
-
--- mkAppend :: Side -> Int -> Arg env (Fun' ((sh, Int) -> e)) -> Arg env (In (sh, Int) e) -> Arg env (Out (sh, Int) e) -> OperationAcc InterpretOp env ()
--- mkAppend side i a b c = Exec (IAppend side i) (a :>: b :>: c :>: ArgsNil)
-
--- mkBackpermuteOr :: Arg env (Fun' (sh' -> sh))
---                 -> Arg env (Fun' (sh  -> t ))
---                 -> Arg env (In sh t)
---                 -> Arg env (Out sh' t)
---                 -> OperationAcc InterpretOp env ()
--- mkBackpermuteOr a b c d = Exec IBackpermuteOr (a :>: b :>: c :>: d :>: ArgsNil)
-
-instance SimplifyOperation InterpretOp where
-  detectCopy IMap         = detectMapCopies
-  detectCopy IBackpermute = detectBackpermuteCopies
-  detectCopy _            = const []
-
-instance SLVOperation InterpretOp where
-  slvOperation IGenerate    = defaultSlvGenerate    IGenerate
-  slvOperation IMap         = defaultSlvMap         IMap
-  slvOperation IBackpermute = defaultSlvBackpermute IBackpermute
-  slvOperation _            = Nothing
-
-instance SetOpIndices InterpretOp where
-  setOpIndices _ _ _ _ = error "TODO"
-
-data InterpretKernel env where
-  InterpretKernel :: Cluster InterpretOp args -> Args env args -> InterpretKernel env
-
-instance NFData' InterpretKernel where
-  rnf' (InterpretKernel cluster args) = undefined cluster `seq` rnfArgs args
-
--- instance IsKernel InterpretKernel where
---   type KernelOperation InterpretKernel = InterpretOp
---   type KernelMetadata  InterpretKernel = NoKernelMetadata
-
---   compileKernel = const InterpretKernel
-
---   encodeKernel (InterpretKernel cluster args)
---     = Prelude.Right $ encodeOperation cluster <> encodePreArgs encodeArg args
-
-instance PrettyKernel InterpretKernel where
-  -- PrettyKernelBody provides a Val but prettyOpWithArgs expects a Val', should we change them to have the
-  -- same type (either Val or Val'?)
-  prettyKernel = PrettyKernelBody False $ \env (InterpretKernel cluster args) -> prettyExecute env (ExecClustered cluster) args
-
--- -- -2 is left>right, -1 is right>left, n is 'according to computation n' (e.g. Backpermute)
--- -- (Note that Labels are uniquely identified by an Int, the parent just gives extra information)
--- -- Use Output = -3 for 'cannot be fused with consumer', as that is more difficult to express (we don't know the consumer yet)
--- -- We restrict all the Inputs to >= -2.
--- data InterpreterVariables = DimensionsPerThread InOut Label
---                           | IdleThreads InOut Side Label
-type InterpreterVariables = ()
-  -- deriving (Eq, Ord, Show)
-data InOut = InArr | OutArr
-  deriving (Eq, Ord, Show)
-data Side = Left | Right
-  deriving (Eq, Ord, Show)
-
-
--- instance MakesILP InterpretOp where
---   type BackendArg InterpretOp = Maybe Int
---   data BackendClusterArg InterpretOp arg where
---     -- ArrayInfo :: { dim :: Int, idleLeft :: Int, idleRight :: Int} -> BackendClusterArg InterpretOp arg -- can't do (m sh e) because vertically fused arrays get a Var' argument
---     -- NonArray :: BackendClusterArg InterpretOp arg
---     BCAI :: BackendClusterArg InterpretOp arg
---   -- each array argument gets labelled with its order,
---   -- this ensures that e.g. multiple inputs of the same array
---   -- in different orders won't fuse horizontally, and that
---   -- the correct one will be used by each consumer
---   labelLabelledArg solution l (L arg@(ArgArray In  _ _ _) al) = LOp arg al . Just $ (solution !?! Graph.InDir  l) --, (solution !?! BackendSpecific (DimensionsPerThread  InArr l), solution !?! BackendSpecific (IdleThreads  InArr Left l), solution !?! BackendSpecific (IdleThreads  InArr Right l)))
---   labelLabelledArg solution l (L arg@(ArgArray Out _ _ _) al) = LOp arg al . Just $ (solution !?! Graph.OutDir l) --, (solution !?! BackendSpecific (DimensionsPerThread OutArr l), solution !?! BackendSpecific (IdleThreads OutArr Left l), solution !?! BackendSpecific (IdleThreads OutArr Right l)))
---   labelLabelledArg _ _ (L arg al) = LOp arg al Nothing
-
---   getClusterArg (LOp ArgArray{} _ (Just _)) = BCAI
---   getClusterArg (LOp ArgVar{}   _ (Just _)) = BCAI -- vertically fused array
---   getClusterArg (LOp ArgArray{} _ Nothing) = error "TODO: make a nice error"
---   getClusterArg (LOp _ _ Nothing) = BCAI
---   getClusterArg (LOp _ _ (Just _))         = error "TODO: make a nice error"
-
---   finalize = foldMap $ \l -> timesN (manifest l) .>. c (OutDir l)
-
---   mkGraph IBackpermute (_ :>: ((L _ (_, Set.toList -> lIns)) :>: _ :>: ArgsNil)) l@(Label i _) =
---     Graph.Info
---       mempty
---       (  inputConstraints l lIns
---       <> c (InDir l) .==. int i
---       -- <> c (BackendSpecific $ IdleThreads InArr Left l) .==. c (BackendSpecific $ IdleThreads OutArr Left l)
---       -- <> c (BackendSpecific $ IdleThreads InArr Right l) .==. c (BackendSpecific $ IdleThreads OutArr Right l)
---       -- TODO reconsider: this has difficult consequences, because if we're backpermuting a matrix from a vector and Dims was 1, does it make sense still?
---       -- Need to just work out some examples by hand
-
--- -- seems like we might need not just #dimsperthread (shapeR), but also the size of those dims (shape)
--- -- like the backpermute functions; these are not known to the ILP but can be statically threaded through back-to-front before evaluating a cluster, using the env
--- --        or more precisely, we can thread a computation through the cluster at compile time, which can (at run time, before eval of cluster) use the env
--- --        to compute them
--- -- it's beginning to feel a lot like this is too much for the interpreter? But a nice little generalisation which allows the backends to use it too would be great.
--- -- maybe find a way to make interpret without dimsperthread first though
-
---       -- <> c (BackendSpecific $ DimensionsPerThread InArr l) .==. c (BackendSpecific $ DimensionsPerThread OutArr l)
---       ) -- enforce that the backpermute follows its own rules, but the output can be anything
---       (defaultBounds l)
---   mkGraph IGenerate _ l = Graph.Info mempty mempty (defaultBounds l) -- creats some superfluous variables, oh well
---   mkGraph IMap (_ :>: L _ (_, Set.toList -> lIns) :>: _ :>: ArgsNil) l =
---     Graph.Info
---       mempty
---       (  inputConstraints l lIns
---       <> c (InDir l) .==. c (OutDir l)
---       -- <> c (BackendSpecific $ IdleThreads InArr Left l) .==. c (BackendSpecific $ IdleThreads OutArr Left l)
---       -- <> c (BackendSpecific $ IdleThreads InArr Right l) .==. c (BackendSpecific $ IdleThreads OutArr Right l)
---       -- <> c (BackendSpecific $ DimensionsPerThread InArr l) .==. c (BackendSpecific $ DimensionsPerThread OutArr l)
---       )
---       (defaultBounds l)
---   mkGraph IPermute (_ :>: L _ (_, lTargets) :>: _ :>: L _ (_, Set.toList -> lIns) :>: ArgsNil) l@(Label i _) =
---     Graph.Info
---       (  mempty & infusibleEdges .~ Set.map (-?> l) lTargets) -- Cannot fuse with the producer of the target array
---       (  inputConstraints l lIns <> c (OutDir l) .==. int (-3-i)) -- convention meaning infusible
---       (  lower (-2) (InDir l)
---       -- <> lower 0 (BackendSpecific $ IdleThreads InArr Left l)
---       -- <> lower 0 (BackendSpecific $ IdleThreads InArr Right l)
---       -- <> equal 0 (BackendSpecific $ IdleThreads OutArr Left l)
---       -- <> equal 0 (BackendSpecific $ IdleThreads OutArr Right l)
---       -- <> equal 0 (BackendSpecific $ DimensionsPerThread OutArr l)
---       )
-
---   mkGraph (IFold1 _) (_ :>: L _ (_, Set.toList -> lIns) :>: _ :>: ArgsNil) l =
---     Graph.Info
---       mempty
---       ( inputConstraints l lIns
---         <> c (InDir l) .==. c (OutDir l)
---         -- <> c (BackendSpecific $ IdleThreads InArr Left l) .==. c (BackendSpecific $ IdleThreads OutArr Left l)
---         -- <> c (BackendSpecific $ IdleThreads InArr Right l) .==. c (BackendSpecific $ IdleThreads OutArr Right l)
---         -- <> c (BackendSpecific $ DimensionsPerThread InArr l) .+. int 1 .==. c (BackendSpecific $ DimensionsPerThread OutArr l)
---         )
---       (defaultBounds l)
-
---   mkGraph (IScan1 _ _) (_ :>: L _ (_, Set.toList -> lIns) :>: _ :>: ArgsNil) l =
---     Graph.Info
---       mempty
---       ( inputConstraints l lIns
---         <> c (InDir l) .==. c (OutDir l)
---         <> c (InDir l) .<=. int 0
---         -- <> c (BackendSpecific $ IdleThreads InArr Left l) .==. c (BackendSpecific $ IdleThreads OutArr Left l)
---         -- <> c (BackendSpecific $ IdleThreads InArr Right l) .==. c (BackendSpecific $ IdleThreads OutArr Right l)
---         -- <> c (BackendSpecific $ DimensionsPerThread InArr l) .+. int 1 .==. c (BackendSpecific $ DimensionsPerThread OutArr l)
---         )
---       (defaultBounds l)
-
---   -- mkGraph (IAppend side n) (_ :>: L _ (_, Set.toList -> lIns) :>: _ :>: ArgsNil) l =
---   --   Graph.Info
---   --     mempty
---   --     ( inputConstraints l lIns
---   --       <> c (InDir l) .==. c (OutDir l)
---   --       -- <> c (BackendSpecific $ IdleThreads InArr Left l) .==. c (BackendSpecific $ IdleThreads OutArr Left l)   .+. int (if side == Left  then n else 0)
---   --       -- <> c (BackendSpecific $ IdleThreads InArr Right l) .==. c (BackendSpecific $ IdleThreads OutArr Right l) .+. int (if side == Right then n else 0)
---   --       -- <> c (BackendSpecific $ DimensionsPerThread InArr l) .==. c (BackendSpecific $ DimensionsPerThread OutArr l)
---   --       )
---   --     (defaultBounds l)
-
---   -- mkGraph IBackpermuteOr (_ :>: _ :>: ((L _ (_, Set.toList -> lIns)) :>: _)) l@(Label i _) =
---   --   Info
---   --     mempty
---   --     (  inputConstraints l lIns
---   --     <> c (InDir l) .==. int i
---   --     -- <> c (BackendSpecific $ IdleThreads InArr Left l) .==. c (BackendSpecific $ IdleThreads OutArr Left l)
---   --     -- <> c (BackendSpecific $ IdleThreads InArr Right l) .==. c (BackendSpecific $ IdleThreads OutArr Right l)
---   --     <> c (BackendSpecific $ DimensionsPerThread InArr l) .==. c (BackendSpecific $ DimensionsPerThread OutArr l)
---   --     )
---   --     (defaultBounds l)
-
--- -- | If l and lIn are fused, the out-order of lIn and the in-order of l should match
--- inputConstraints :: Label Comp -> [Label Comp] -> Constraint InterpretOp
--- inputConstraints l = foldMap $ \lIn ->
---                 timesN (fused lIn l) .>=. c (InDir l) .-. c (OutDir lIn)
---     <> (-1) .*. timesN (fused lIn l) .<=. c (InDir l) .-. c (OutDir lIn)
---     -- <>          timesN (fused lIn l) .>=. c (BackendSpecific $ DimensionsPerThread InArr l) .-. c (BackendSpecific $ DimensionsPerThread OutArr lIn)
---     -- <> (-1) .*. timesN (fused lIn l) .<=. c (BackendSpecific $ DimensionsPerThread InArr l) .-. c (BackendSpecific $ DimensionsPerThread OutArr lIn)
---     -- <>          timesN (fused lIn l) .>=. c (BackendSpecific $ IdleThreads InArr Left  l) .-. c (BackendSpecific $ IdleThreads OutArr Left  lIn)
---     -- <> (-1) .*. timesN (fused lIn l) .<=. c (BackendSpecific $ IdleThreads InArr Left  l) .-. c (BackendSpecific $ IdleThreads OutArr Left  lIn)
---     -- <>          timesN (fused lIn l) .>=. c (BackendSpecific $ IdleThreads InArr Right l) .-. c (BackendSpecific $ IdleThreads OutArr Right lIn)
---     -- <> (-1) .*. timesN (fused lIn l) .<=. c (BackendSpecific $ IdleThreads InArr Right l) .-. c (BackendSpecific $ IdleThreads OutArr Right lIn)
-
--- defaultBounds :: Label Comp -> Bounds InterpretOp
--- defaultBounds l = lower (-2) (InDir l) <> lower (-2) (OutDir l)
---                 -- <> lower 0 (BackendSpecific $ IdleThreads InArr Left l)
---                 -- <> lower 0 (BackendSpecific $ IdleThreads InArr Right l)
---                 -- <> lower 0 (BackendSpecific $ IdleThreads OutArr Left l)
---                 -- <> lower 0 (BackendSpecific $ IdleThreads OutArr Right l)
-
-
--- instance NFData' (BackendClusterArg InterpretOp) where
---   -- rnf' (ArrayInfo x y z) = rnf x `seq` rnf y `seq` rnf z
---   -- rnf' NonArray = ()
---   rnf' :: BackendClusterArg InterpretOp a -> ()
---   rnf' BCAI = ()
-
--- instance ShrinkArg (BackendClusterArg InterpretOp) where
---   -- shrinkArg _ (ArrayInfo x y z) = ArrayInfo x y z
---   -- shrinkArg _ _ = error "impossible"
---   -- deadArg (ArrayInfo x y z) = ArrayInfo x y z
---   -- deadArg _ = error "impossible"
---   shrinkArg _ BCAI = BCAI
---   deadArg BCAI = BCAI
-
-instance NFDataOp InterpretOp where
-  rnfOp (IScan1 dir lookup) = lookup `seq` dir `seq` ()
-  rnfOp (IFold1 lookup) = lookup `seq` ()
-  rnfOp IMap = ()
-  rnfOp IBackpermute = ()
-  rnfOp IGenerate = ()
-  rnfOp IPermute = ()
-  rnfOp IPermuteUnique{} = error "TODO WALL: NON-EXHAUSTIVE PATTERN MATCH"
-
-instance PrettyOperation InterpretOp where
-  prettyOperation IMap         = "map"
-  prettyOperation IBackpermute = "backpermute"
-  prettyOperation IGenerate    = "generate"
-  prettyOperation IPermute     = "permute"
-  prettyOperation (IFold1 _)   = "fold1"
-  -- prettyOperation IBackpermuteOr = "backpermute_with_default_generate"
-  prettyOperation (IScan1 LeftToRight _) = "scanl1"
-  prettyOperation (IScan1 RightToLeft _) = "scanr1"
-  -- prettyOperation (IAppend _ _) = "append"
-  prettyOperation IPermuteUnique{} = error "TODO WALL: NON-EXHAUSTIVE PATTERN MATCH"
-
-instance Execute Interpreter UniformScheduleFun InterpretKernel where
-  data Linked Interpreter UniformScheduleFun InterpretKernel t = InterpretLinked (UniformScheduleFun InterpretKernel () t)
-  linkAfunSchedule _ = InterpretLinked
-  executeAfunSchedule _ _ (InterpretLinked sched) = executeScheduleFun Empty sched
-
-executeScheduleFun :: Val env -> UniformScheduleFun InterpretKernel env t -> IOFun t
-executeScheduleFun env (S.Sbody schedule) = executeSchedule env schedule
-executeScheduleFun env (S.Slam lhs fun) = \input -> executeScheduleFun (env `push` (lhs, input)) fun
-
-executeSchedule :: Val env -> S.UniformSchedule InterpretKernel env -> IO ()
-executeSchedule !env = \case
-  S.Return -> return ()
-  S.Alet lhs binding body -> do
-    value <- executeBinding env binding
-    let env' = env `push` (lhs, value)
-    executeSchedule env' body
-  S.Effect effect next -> do
-    executeEffect env effect
-    executeSchedule env next
-  S.Acond var SplitDefault true false next -> do
-    let value = prj (varIdx var) env
-    let branch = if value == 1 then true else false
-    executeSchedule env branch
-    executeSchedule env next
-  S.Awhile SplitDefault SplitDefault io step input next -> do
-    executeAwhile env io step (prjVars input env)
-    executeSchedule env next
-    -- TODO: S.AwhileSeq
-  S.AwhileSeq{} -> error "TODO WALL: NON-EXHAUSTIVE PATTERN MATCH"
-  S.Spawn SplitDefault a b -> do
-    _ <- forkIO (executeSchedule env a)
-    executeSchedule env b
-
-executeBinding :: Val env -> S.Binding env t -> IO t
-executeBinding env = \case
-  S.Compute expr ->
-    return $ runIdentity $ evalExp expr (evalArrayInstrDefault env)
-  S.NewSignal _ -> do
-    mvar <- newEmptyMVar
-    return (S.Signal mvar, S.SignalResolver mvar)
-  S.NewRef _ -> do
-    ioref <- newIORef $ internalError "Illegal schedule: Read from ref without value. Some synchronization might be missing."
-    return (S.Ref ioref, S.OutputRef ioref)
-  S.Alloc shr tp sh -> do
-    let n = size shr $ prjVars sh env
-    MutableBuffer buffer <- newBuffer tp n
-    return $ Buffer buffer
-  S.Use _ _ buffer ->
-    return buffer
-  S.Unit (Var tp ix) -> do
-    mbuffer@(MutableBuffer buffer) <- newBuffer tp 1
-    writeBuffer tp mbuffer 0 $ prj ix env
-    return $ Buffer buffer
-  S.RefRead ref -> do
-    let S.Ref ioref = prj (varIdx ref) env
-    readIORef ioref
-
-executeEffect :: forall env. Val env -> S.Effect InterpretKernel env -> IO ()
-executeEffect env = \case
-  S.Exec _ kernelFun args ->
-    executeKernelFun env Empty kernelFun args
-  S.SignalAwait signals -> mapM_ await signals
-  S.SignalResolve signals -> mapM_ resolve signals
-  S.RefWrite ref valueVar -> do
-    let S.OutputRef ioref = prj (varIdx ref) env
-    let value = prj (varIdx valueVar) env
-    writeIORef ioref value
-  S.Aassert msg cond
-    | runIdentity (evalExp cond $ evalArrayInstrDefault env) == 1 -> return ()
-    | otherwise -> errorWithoutStackTrace ("\n*** Assertion failed: " ++ T.unpack msg)
-  S.Atrace{} -> error "TODO WALL: NON-EXHAUSTIVE PATTERN MATCH"
-  where
-    await :: Idx env S.Signal -> IO ()
-    await idx = do
-      let S.Signal mvar = prj idx env
-      readMVar mvar
-
-    resolve :: Idx env S.SignalResolver -> IO ()
-    resolve idx = do
-      let S.SignalResolver mvar = prj idx env
-      putMVar mvar ()
-
-executeKernelFun :: Val env -> Val kenv -> OpenKernelFun InterpretKernel kenv t -> S.SArgs env t -> IO ()
-executeKernelFun env kernelEnv (KernelFunLam KernelArgRscalar{} fun) (S.SArgScalar var :>: args)
-  = executeKernelFun env (Push' kernelEnv (prj (varIdx var) env)) fun args
-executeKernelFun env kernelEnv (KernelFunLam KernelArgRbuffer{} fun) (S.SArgBuffer _ var :>: args)
-  = executeKernelFun env (Push' kernelEnv (prj (varIdx var) env)) fun args
-executeKernelFun _   kernelEnv (KernelFunBody (InterpretKernel cluster args)) ArgsNil = evalClusterInterpreter cluster args kernelEnv
-
-executeAwhile
-  :: Val env
-  -> S.InputOutputR input output
-  -> UniformScheduleFun InterpretKernel env (input -> S.Output PrimBool -> output -> ())
-  -> input
-  -> IO ()
-executeAwhile env io step input = do
-  -- Set up the output variables for this iteration (and the input for the next)
-  (S.Signal mvarCondition, signalResolverCondition) <- executeBinding env (S.NewSignal "interpreter signal")
-  (S.Ref iorefCondition, outputRefCondition) <- executeBinding env $ S.NewRef $ GroundRscalar scalarType
-  (output, nextInput) <- bindAwhileIO io
-
-  -- Execute a step
-  executeScheduleFun env step input (signalResolverCondition, outputRefCondition) output
-
-  -- Check condition
-  readMVar mvarCondition
-  condition <- readIORef iorefCondition
-  when (condition == 1) $
-    executeAwhile env io step nextInput
-
-bindAwhileIO :: S.InputOutputR input output -> IO (output, input)
-bindAwhileIO S.InputOutputRsignal = do
-  mvar <- newEmptyMVar
-  return (S.SignalResolver mvar, S.Signal mvar)
-bindAwhileIO (S.InputOutputRref _) = do
-  ioref <- newIORef $ internalError "Illegal schedule: Read from ref without value. Some synchronization might be missing."
-  return (S.OutputRef ioref, S.Ref ioref)
-bindAwhileIO (S.InputOutputRpair io1 io2) = do
-  (output1, input1) <- bindAwhileIO io1
-  (output2, input2) <- bindAwhileIO io2
-  return ((output1, output2), (input1, input2))
-bindAwhileIO S.InputOutputRunit =
-  return ((), ())
-
-prjVars :: Vars s env t -> Val env -> t
-prjVars TupRunit         _   = ()
-prjVars (TupRpair v1 v2) env = (prjVars v1 env, prjVars v2 env)
-prjVars (TupRsingle var) env = prj (varIdx var) env
-
-writeOutputInterpreter :: TypeR e -> Vars s env (Buffers e) -> Val env -> Int -> e -> IO ()
-writeOutputInterpreter r buf env n x = writeBuffers r (veryUnsafeUnfreezeBuffers r $ varsGetVal buf env) n x
-
-evalClusterInterpreter :: Cluster InterpretOp args -> Args env args -> Val env -> IO ()
-evalClusterInterpreter _ _args _env = error "TODO: Implement evaluator for interpreter"
--- evalClusterInterpreter c@(Cluster _ (Cluster' io _)) args env = doNTimes (iterationsize io args env) $ evalCluster c args env
-
--- iterationsize (Op _) ArgsNil env = Nothing
--- iterationsize (Op _) ((ArgVar _) :>: args) env = iterationsize (Op undefined) args env
--- iterationsize (Op _) ((ArgExp _) :>: args) env = iterationsize (Op undefined) args env
--- iterationsize (Op _) ((ArgFun _) :>: args) env = iterationsize (Op undefined) args env
--- iterationsize (Op _) ((ArgArray Mut ar tr tr') :>: args) env = iterationsize (Op undefined) args env
--- iterationsize (Op _) ((ArgArray In ar tr tr') :>: args) env = _wo
--- iterationsize (Op _) ((ArgArray Out ar tr tr') :>: args) env = _wp
--- iterationsize (P.Fused fu clus clus') args env = _wd
-
-
--- TODO update when we add folds, reconsider when we add scans that add 1 to the size...
--- iterationsize :: ClusterIO args i o -> Args env args -> Val env -> Int
--- iterationsize io args env = case io of
---   P.Empty -> error "no size"
---   P.Output {}   -> case args of ArgArray Out (ArrayR shr _) sh _ :>: _ -> arrsize shr (varsGetVal sh env)
---   P.Vertical _ _ io' -> case args of -- skip past this one
---     ArgVar _ :>: args' -> iterationsize io' args' env
---   P.Input  io'       -> case args of ArgArray In  _ _ _ :>: args' -> iterationsize io' args' env   -- -> arrsize shr (varsGetVal sh env)
---   P.MutPut io'       -> case args of ArgArray Mut _ _ _ :>: args' -> iterationsize io' args' env -- arrsize shr (varsGetVal sh env)
---   P.ExpPut' io' -> case args of _ :>: args' -> iterationsize io' args' env -- skip past this one
---   P.Trivial io' -> case args of _ :>: args' -> iterationsize io' args' env
-
-
-arrsize :: ShapeR sh -> sh -> Int
-arrsize ShapeRz () = 1
-arrsize (ShapeRsnoc shr) (sh,x) = x * arrsize shr sh
-
-
-doNTimes :: Monad m => Int -> (Int -> m ()) -> m ()
-doNTimes n f
-  | n == 0 = pure ()
-  | otherwise = f (n-1) >> doNTimes (n-1) f
-
-linearIndexToSh :: ShapeR sh -> sh -> Int -> sh
-linearIndexToSh ShapeRz () 0 = ()
-linearIndexToSh ShapeRz () _ = error "non-zero index in unit array"
-linearIndexToSh (ShapeRsnoc shr) (sh, _) i = let
-  innerSize = arrsize shr sh
-  outerIndex = i `div` innerSize
-  innerIndex = linearIndexToSh shr sh (i `mod` innerSize)
-  in (innerIndex, outerIndex)
-
-shToLinearIndex :: ShapeR sh -> sh -> sh -> Int
-shToLinearIndex ShapeRz () () = 0
-shToLinearIndex (ShapeRsnoc shr) (sh, _) (sh', y) = let
-  innerSize = arrsize shr sh
-  innerIndex = shToLinearIndex shr sh sh'
-  in y*innerSize+innerIndex
-
-
--- TODO make these think about the new info: pass if idle, and loop if nested
-  -- make a little combinator for that
--- evalOp _ IMap         env (PushBPFA _ f    infoF (PushBPFA _ (Value x (Shape shr sh)) infoX _)) = pure $ PushFA (Value (evalFun f env x) (Shape shr sh)) Empty
--- evalOp _ IBackpermute _   (PushBPFA _ _    infoF (PushBPFA _ (Value x _) infoI (PushBPFA _ sh infoO _))) = pure $ PushFA (Value x sh) Empty -- We evaluated the backpermute at the start already, now simply relabel the shape info
--- evalOp i IGenerate    env (PushBPFA f' f   infoF (PushBPFA _ (Shape shr sh) infoSh _)) = pure $ PushFA (Value (evalFun f env $ fromIndex shr sh (f' i)) (Shape shr sh)) Empty -- apply f', the Int->Int backpermute function, to our index before evaluating the generate function.
--- evalOp i IPermute     env (PushBPFA _ comb infoC (PushBPFA _ target         infoT (PushBPFA _ f infoF (PushBPFA _ (Value (e :: e) (Shape shr sh)) infoI _)))) =
---   let typer = case comb of
---         Lam lhs _ -> lhsToTupR lhs
---         _ -> error "impossible; is a function"
---   in
---   case evalFun f env (fromIndex shr sh i) of
---     (0, _) -> pure $ PushFA target Empty
---     (1, ((), sh)) -> case target of
---       ArrayDescriptor shr shvars bufvars -> do
---         let shsize = varsGetVal shvars env
---         let j = toIndex shr shsize sh
---         let buf = varsGetVal bufvars env
---         let buf' = veryUnsafeUnfreezeBuffers @e typer buf
---         x <- readBuffers @e typer buf' j
---         let x' = evalFun comb env x e
---         writeBuffers typer buf' j x'
---         return $ PushFA target Empty
---     _ -> error "PrimMaybe's tag was non-zero and non-one"
--- evalOp i (IAppend side n) env (PushBPFA f' f   infoF (PushBPFA _ (Value x shX) infoX (PushBPFA _ (Shape shr sh) infoO _))) =
---   if f' i - firstOfRow (f' i) (Shape shr sh) (idleLeft infoO) <= n
---     then pure $ PushFA (Value x (Shape shr sh)) Empty
---     else pure $ PushFA (Value (evalFun f env $ fromIndex shr sh (f' i)) (Shape shr sh)) Empty
-
--- -- TODO the backpermute function!!!!!
--- evalOp i (IFold1 lookup) env (PushBPFA _ f infoF (PushBPFA _ (Value x sh) infoX (PushBPFA _ outSh _ _)))
---   | i == firstOfRow i sh (idleLeft infoX) = do -- write input to output
---       lookupmap <- readIORef lookup
---       writeIORef lookup (M.insert i x lookupmap)
---       pure $ PushFA (Value x outSh) Empty
---   | otherwise = do -- combine input with output using f
---       lookupmap <- readIORef lookup
---       let y = lookupmap !?! firstOfRow i sh (idleLeft infoX)
---       let z = evalFun f env y x
---       writeIORef lookup (M.insert (firstOfRow i sh (idleLeft infoX)) z lookupmap)
---       pure $ PushFA (Value z outSh) Empty
--- evalOp i (IScan1 dir lookup) env (PushBPFA _ f infoF (PushBPFA _ (Value x sh) infoX _outputstuff))
---   | i == firstOfRow i sh (idleLeft infoX) = do -- write input to output
---       lookupmap <- readIORef lookup
---       writeIORef lookup $ M.insert i x lookupmap
---       pure $ PushFA (Value x sh) Empty
---   | otherwise = do -- combine input with previous output using f
---       lookupmap <- readIORef lookup
---       let y = lookupmap !?! (i - 1)
---       let z = evalFun f env y x
---       writeIORef lookup $ M.insert i z lookupmap
---       pure $ PushFA (Value z sh) Empty
-
-firstOfRow :: Int -> Sh sh e -> Int -> Int
-firstOfRow i (Shape ShapeRz ()) idleRowsLeft
-  | i > idleRowsLeft = i - idleRowsLeft
-  | otherwise = error "not in a row"
-firstOfRow i (Shape (ShapeRsnoc _) (_, n)) idleRowsLeft = (i `mod` (n + idleRowsLeft)) - idleRowsLeft
-
-
+import Data.Primitive.ByteArray
+import Data.Primitive.Types
+import Data.Primitive.Vec
+import qualified Data.Text as T
+import Unsafe.Coerce (unsafeCoerce)
 
 
 -- Program execution
@@ -657,70 +84,270 @@ firstOfRow i (Shape (ShapeRsnoc _) (_, n)) idleRowsLeft = (i `mod` (n + idleRows
 
 -- | Run a complete embedded array program using the reference interpreter.
 --
+run :: Arrays a => Acc a -> a
+run = runAt @Interpreter
 
--- run :: forall a. (HasCallStack, Sugar.Arrays a) => Smart.Acc a -> a
--- run _ = unsafePerformIO execute
---   where
---     acc :: PartitionedAcc InterpretOp () (LoweredArrays (Sugar.ArraysR a))
---     !acc    = undefined -- convertAcc a
---     execute = do
---       Debug.dumpGraph $!! acc
---       Debug.dumpSimplStats
---       res <- phase "execute" Debug.elapsed $ undefined
---       return $ Sugar.toArr $ snd res
+-- | As 'run', but execute using the specified target. Not directly useful for
+-- the interpreter, but provided for parity with other backends.
+--
+runWith :: Arrays a => Interpreter -> Acc a -> a
+runWith = runWithAt
 
--- -- | This is 'runN' specialised to an array program of one argument.
--- --
--- run1 :: (HasCallStack, Sugar.Arrays a, Sugar.Arrays b) => (Smart.Acc a -> Smart.Acc b) -> a -> b
--- run1 = runN
+-- | As 'run', but allow the computation to run asynchronously and return
+-- immediately without waiting for the result. The status of the computation can
+-- be queried using 'wait' and 'poll'.
+--
+runAsync :: Arrays a => Acc a -> IO (Async a)
+runAsync = runAsyncAt @Interpreter
 
--- -- | Prepare and execute an embedded array program.
--- --
--- runN :: forall f. (HasCallStack, Afunction f) => f -> AfunctionR f
--- runN f = go
---   where
---     !acc    = convertAfun f
---     !afun   = unsafePerformIO $ do
---                 Debug.dumpGraph $!! acc
---                 Debug.dumpSimplStats
---                 return acc
---     !go     = eval (afunctionRepr @f) afun Empty
---     --
---     eval :: AfunctionRepr g (AfunctionR g) (ArraysFunctionR g)
---          -> DelayedOpenAfun aenv (ArraysFunctionR g)
---          -> Val aenv
---          -> AfunctionR g
---     eval (AfunctionReprLam reprF) (Alam lhs f) aenv = \a -> eval reprF f $ aenv `push` (lhs, Sugar.fromArr a)
---     eval AfunctionReprBody        (Abody b)    aenv = unsafePerformIO $ phase "execute" Debug.elapsed (Sugar.toArr . snd <$> evaluate (evalOpenAcc b aenv))
---     eval _                        _aenv        _    = error "Two men say they're Jesus; one of them must be wrong"
+-- | As 'runWith', but allow the computation to run asynchronously and return
+-- immediately without waiting for the result.
+--
+runAsyncWith :: Arrays a => Interpreter -> Acc a -> IO (Async a)
+runAsyncWith = runAsyncWithAt
 
+-- | This is 'runN' specialised to an array program of one argument.
+--
+run1 :: (Arrays a, Arrays b) => (Acc a -> Acc b) -> a -> b
+run1 = run1At @Interpreter
 
--- Debugging
--- ---------
+-- | As 'run1', but execute using the specified target. Not directly useful for
+-- the interpreter, but provided for parity with other backends.
+--
+run1With :: (Arrays a, Arrays b) => Interpreter -> (Acc a -> Acc b) -> a -> b
+run1With = run1WithAt
 
-phase :: Builder -> Format Builder (Double -> Double -> Builder) -> IO a -> IO a
-phase n fmt = Debug.timed Debug.dump_phases (now ("phase " <> n <> ": ") % fmt)
+-- | As 'run1', but execute asynchronously.
+--
+run1Async :: (Arrays a, Arrays b) => (Acc a -> Acc b) -> a -> IO (Async b)
+run1Async = run1AsyncAt @Interpreter
 
+-- | As 'run1With', but execute asynchronously.
+--
+run1AsyncWith :: (Arrays a, Arrays b) => Interpreter -> (Acc a -> Acc b) -> a -> IO (Async b)
+run1AsyncWith = run1AsyncWithAt
 
+-- | Prepare and execute an embedded array program.
+--
+runN :: Afunction f => f -> AfunctionR f
+runN = runNAt @Interpreter
 
+-- | As 'runN', but execute using the specified target. Not directly useful for
+-- the interpreter, but provided for parity with other backends.
+--
+runNWith :: Afunction f => Interpreter -> f -> AfunctionR f
+runNWith = runNWithAt
+
+-- | As 'runN', but execute asynchronously.
+--
+runNAsync :: Afunction f => f -> AfunctionAsyncR f
+runNAsync = runNAsyncAt @Interpreter
+
+-- | As 'runNWith', but execute asynchronously.
+--
+runNAsyncWith :: Afunction f => Interpreter -> f -> AfunctionAsyncR f
+runNAsyncWith = runNAsyncWithAt
+
+data Interpreter = Interpreter
+instance Backend Interpreter where
+  type Schedule Interpreter = SequentialSchedule
+  type Kernel Interpreter = InterpretKernel
+
+  defaultTarget = Interpreter
+  kernelCompileConfig _ = ()
+
+data InterpretOp (f :: IsFusible) args where
+  IGenerate
+    :: InterpretOp NonFusible (Fun' (sh -> t) -> Out sh  t -> ())
+  IPermute
+    :: InterpretOp NonFusible (Fun' (e -> e -> e)
+                            -> Mut sh' e
+                            -> In sh (PrimMaybe (sh', e))
+                            -> ())
+  IPermuteUnique
+    :: InterpretOp NonFusible (Mut sh' e
+                            -> In sh (PrimMaybe (sh', e))
+                            -> ())
+
+instance LowerAcc InterpretOp where
+  mkGenerate    a b          = Exec (ExecOp NonFusibleR IGenerate)    (a :>: b :>:             ArgsNil)
+  mkPermute     (Just a) b c = Exec (ExecOp NonFusibleR IPermute) (a :>: b :>: c :>: ArgsNil)
+  mkPermute     Nothing  b c = Exec (ExecOp NonFusibleR IPermuteUnique) (b :>: c :>: ArgsNil)
+
+instance EncodeOperation InterpretOp where
+  encodeOperation IGenerate      = intHost $(hashQ ("Generate" :: String))
+  encodeOperation IPermute       = intHost $(hashQ ("Permute" :: String))
+  encodeOperation IPermuteUnique = intHost $(hashQ ("PermuteUnique" :: String))
+
+instance SimplifyOperation InterpretOp where
+
+instance SLVOperation InterpretOp where
+  slvOperation _ = Nothing
+
+instance SetOpIndices InterpretOp where
+  setOpIndices _ = \case {}
+
+data InterpretKernel env where
+  InterpretKernel :: InterpretOp NonFusible args -> Args env args -> InterpretKernel env
+
+instance NFData' InterpretKernel where
+  rnf' (InterpretKernel op args) = op `seq` rnfArgs args
+
+instance IsKernel InterpretKernel where
+  type KernelConfig    InterpretKernel = ()
+  type KernelOperation InterpretKernel = InterpretOp
+  type KernelMetadata  InterpretKernel = NoKernelMetadata
+
+  compileKernel _ (ExecSingle op) = CompactedKernel $ \_ args -> InterpretKernel op args
+  compileKernel _ (ExecClustered _) = internalError "Cluster impossible"
+
+  encodeKernel (InterpretKernel op args)
+    = Right $ encodeOperation op <> encodePreArgs encodeArg args
+
+instance PrettyKernel InterpretKernel where
+  prettyKernel = PrettyKernelBody False $ \env (InterpretKernel op args) -> prettyExecute env (ExecOp NonFusibleR op) args
+
+instance MakesILP InterpretOp where
+  type BackendArg InterpretOp = ()
+  defaultBA = ()
+
+  mkGraph _ = \case {}
+  opInplace _ = False
+  labelLabelledArg _ _ (L x y) = LOp x y ()
+  finalize _ = []
+
+instance NFDataOp InterpretOp where
+  rnfOp !_ = ()
+
+instance OperationBounds InterpretOp where
+  boundsOptimizeOp = \case
+    IGenerate -> boundsOptimizeGenerate
+    _ -> boundsOptimizeOpDefault
+
+instance PrettyOperation InterpretOp where
+  prettyOperation IGenerate    = "generate"
+  prettyOperation IPermute     = "permute"
+  prettyOperation IPermuteUnique{} = "permuteUnique"
+
+instance Execute Interpreter SequentialSchedule InterpretKernel where
+  data Linked Interpreter SequentialSchedule InterpretKernel t = InterpretLinked (SequentialSchedule InterpretKernel () t)
+  linkAfunSchedule _ = InterpretLinked
+  executeAfunSchedule _ _ (InterpretLinked sched) = executeScheduleFun Empty sched
 
 -- Array expression evaluation
 -- ---------------------------
 
-type WithReprs acc = (ArraysR acc, acc)
+executeScheduleFun :: Val env -> SequentialSchedule InterpretKernel env t -> IOFun t
+executeScheduleFun env (S.SequentialBody schedule) = \output ->
+  executeSchedule env schedule >>= putMVar output
+executeScheduleFun env (S.SequentialLam lhs fun) = \input -> executeScheduleFun (env `push` (lhs, input)) fun
 
-fromFunction' :: ArrayR (Array sh e) -> sh -> (sh -> e) -> WithReprs (Array sh e)
-fromFunction' repr sh f = (TupRsingle repr, fromFunction repr sh f)
+executeSchedule :: Val env -> S.SeqSchedule InterpretKernel env t -> IO t
+executeSchedule !env = \case
+  S.Exec _ kernelFun args ->
+    executeKernelFun env Empty kernelFun args
+  S.Return vars -> return $ prjVars vars env
+  S.Compute expr ->
+    return $ runIdentity $ evalExp expr (evalArrayInstrDefault env)
+  S.Alet lhs _ binding body -> do
+    value <- executeSchedule env binding
+    let env' = env `push` (lhs, value)
+    executeSchedule env' body
+  S.Alloc shr tp sh -> do
+    let n = size shr $ prjVars sh env
+    MutableBuffer buffer <- newBuffer tp n
+    return $ Buffer buffer
+  S.Use _ _ buffer -> return buffer
+  S.Unit (Var tp ix) -> do
+    mbuffer@(MutableBuffer buffer) <- newBuffer tp 1
+    writeBuffer tp mbuffer 0 $ prj ix env
+    return $ Buffer buffer
+  S.Acond var true false -> do
+    let value = prj (varIdx var) env
+    let branch = if value == 1 then true else false
+    executeSchedule env branch
+  S.Awhile _ cond step initial ->
+    executeAwhile env cond step (prjVars initial env)
+  S.Aassert msg cond -> do
+    let result = runIdentity $ evalExp cond (evalArrayInstrDefault env)
+    unless (result == 1) $ errorWithoutStackTrace $ "\n*** Assertion failed: " ++ T.unpack msg
+  S.Aassume _ -> return ()
 
+executeAwhile
+  :: Val env
+  -> S.SeqScheduleFun InterpretKernel env (t -> PrimBool)
+  -> S.SeqScheduleFun InterpretKernel env (t -> t)
+  -> t
+  -> IO t
+executeAwhile env cond step state = do
+  c <- executeUnaryFun env cond state
+  if c == 1 then do
+    state' <- executeUnaryFun env step state
+    executeAwhile env cond step state'    
+  else
+    return state
 
+executeUnaryFun :: Val env -> S.SeqScheduleFun InterpretKernel env (s -> t) -> s -> IO t
+executeUnaryFun env (S.Slam lhs (S.Sbody schedule)) input =
+  executeSchedule env' schedule
+  where
+    env' = env `push` (lhs, input)
+executeUnaryFun _ _ _ = internalError "Expected unary function"
 
+executeKernelFun :: Val env -> Val kenv -> OpenKernelFun InterpretKernel kenv t -> S.SArgs env t -> IO ()
+executeKernelFun env kernelEnv (KernelFunLam KernelArgRscalar{} fun) (S.SArgScalar var :>: args)
+  = executeKernelFun env (Push' kernelEnv (prj (varIdx var) env)) fun args
+executeKernelFun env kernelEnv (KernelFunLam KernelArgRbuffer{} fun) (S.SArgBuffer _ var :>: args)
+  = executeKernelFun env (Push' kernelEnv (prj (varIdx var) env)) fun args
+executeKernelFun _   kernelEnv (KernelFunBody (InterpretKernel op args)) ArgsNil = evalOp op args kernelEnv
 
+prjVars :: Vars s env t -> Val env -> t
+prjVars TupRunit         _   = ()
+prjVars (TupRpair v1 v2) env = (prjVars v1 env, prjVars v2 env)
+prjVars (TupRsingle var) env = prj (varIdx var) env
+
+evalOp :: InterpretOp NonFusible args -> Args env args -> Val env -> IO ()
+evalOp op args env = case op of
+  IGenerate
+    | ArgFun f :>: ArgArray _ (ArrayR shr tp) shVars bufferVars :>: _ <- args
+    , sh <- prjVars shVars env
+    , buffers <- veryUnsafeUnfreezeBuffers tp $ prjVars bufferVars env
+    -> iterM shr sh $ \ix ->
+        writeBuffers tp buffers (toIndex shr sh ix)
+          $ evalFun f (evalArrayInstrDefault env) ix
+  IPermute
+    | ArgFun f :>: ArgArray _ (ArrayR shr' tp') shVars' bufferVars' :>: ArgArray _ (ArrayR shr tp) shVars bufferVars :>: _ <- args
+    , sh <- prjVars shVars env
+    , sh' <- prjVars shVars' env
+    , buffers <- prjVars bufferVars env
+    , buffers' <- veryUnsafeUnfreezeBuffers tp' $ prjVars bufferVars' env
+    -> iterM shr sh $ \ix ->
+        let (cond, ((), (ix', e))) = indexBuffers tp buffers (toIndex shr sh ix)
+        in when (cond == 1) $ do
+            let ixInt' = toIndex shr' sh' ix'
+            old <- readBuffers tp' buffers' ixInt'
+            let new = evalFun f (evalArrayInstrDefault env) e old
+            writeBuffers tp' buffers' ixInt' new
+  IPermuteUnique
+    | ArgArray _ (ArrayR shr' tp') shVars' bufferVars' :>: ArgArray _ (ArrayR shr tp) shVars bufferVars :>: _ <- args
+    , sh <- prjVars shVars env
+    , sh' <- prjVars shVars' env
+    , buffers <- prjVars bufferVars env
+    , buffers' <- veryUnsafeUnfreezeBuffers tp' $ prjVars bufferVars' env
+    -> iterM shr sh $ \ix ->
+        let (cond, ((), (ix', e))) = indexBuffers tp buffers (toIndex shr sh ix)
+        in when (cond == 1) $ writeBuffers tp' buffers' (toIndex shr' sh' ix') e
 
 -- Scalar expression evaluation
 -- ----------------------------
 
 newtype EvalArrayInstr m arr = EvalArrayInstr (forall s t. arr (s -> t) -> s -> m t)
 
+-- TODO: Change Identity to IO, since reading from a buffer is not pure when
+-- it is later destructively updated in a permute?
+-- Related: Store Buffers in the environment as MutableBuffer?
+-- Then we can use writeBuffer safely (without veryUnsafeUnfreezeBuffers), and
+-- we should then use readBuffer (using IO) instead of indexBuffer (pure).
 evalArrayInstrDefault :: Val aenv -> EvalArrayInstr Identity (ArrayInstr aenv)
 evalArrayInstrDefault aenv = EvalArrayInstr $ \instr arg -> case instr of
   Index buffer  -> return $ indexBuffer (groundRelt $ varType buffer) (prj (varIdx buffer) aenv) arg
@@ -1050,24 +677,8 @@ evalToFloating (FloatingNumType ta) tb
 -- Extract methods from reified dictionaries
 --
 
--- Constant methods of Bounded
---
-
-evalMinBound :: BoundedType a -> a
-evalMinBound (IntegralBoundedType ty)
-  | IntegralDict <- integralDict ty
-  = minBound
-
-evalMaxBound :: BoundedType a -> a
-evalMaxBound (IntegralBoundedType ty)
-  | IntegralDict <- integralDict ty
-  = maxBound
-
 -- Constant method of floating
 --
-
-evalPi :: FloatingType a -> a
-evalPi ty | FloatingDict <- floatingDict ty = pi
 
 evalSin :: FloatingType a -> (a -> a)
 evalSin ty | FloatingDict <- floatingDict ty = sin

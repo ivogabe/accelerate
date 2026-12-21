@@ -145,6 +145,16 @@ iter1 (ShapeRsnoc shr) (sh, sz) f c = iter1 shr sh (\ix -> iter1' (ix,0)) c
     iter1' (ix,i) | i == sz-1 = f (ix,i)
                   | otherwise = f (ix,i) `c` iter1' (ix,i+1)
 
+-- | Variant of 'iter', where the operation is in a monad instead of via an
+-- explicit accumulator
+iterM :: Applicative m => ShapeR sh -> sh -> (sh -> m ()) -> m ()
+iterM ShapeRz () f = f ()
+iterM (ShapeRsnoc shr) (sh, sz) f = iterM shr sh (\ix -> iter' ix 0)
+  where
+    iter' ix i
+      | i >= sz = pure ()
+      | otherwise = f (ix, i) *> iter' ix (i + 1)
+
 -- Operations to facilitate conversion with IArray
 
 -- | Convert a minpoint-maxpoint index into a shape

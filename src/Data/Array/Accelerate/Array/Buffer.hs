@@ -27,7 +27,7 @@ module Data.Array.Accelerate.Array.Buffer (
   Buffers, Buffer(..), MutableBuffers, MutableBuffer(..),
   runBuffers,
   newBuffers, newBuffer,
-  indexBuffers, indexBuffers', indexBuffer, readBuffers, readBuffer, writeBuffers, writeBuffer,
+  indexBuffers, indexBuffer, readBuffers, readBuffer, writeBuffers, writeBuffer,
   touchBuffers, touchBuffer, touchMutableBuffers, touchMutableBuffer,
   rnfBuffers, rnfBuffer, unsafeFreezeBuffer, unsafeFreezeBuffers,
   veryUnsafeUnfreezeBuffers, bufferToList, bufferRetainAndGetRef, bufferRelease, bufferFromPtr,
@@ -166,11 +166,15 @@ newBuffer tp !size
   | ScalarArrayDict <- scalarArrayDict tp
   = MutableBuffer <$> allocateArray size
 
-indexBuffers :: TypeR e -> Buffers e -> Int -> e
-indexBuffers tR arr ix = unsafePerformIO $ indexBuffers' tR arr ix
-
-indexBuffers' :: TypeR e -> Buffers e -> Int -> IO e
-indexBuffers' tR arr = readBuffers tR (veryUnsafeUnfreezeBuffers tR arr)
+indexBuffers :: forall e. TypeR e -> Buffers e -> Int -> e
+indexBuffers TupRunit         ()       !_  = ()
+indexBuffers (TupRpair t1 t2) (a1, a2) !ix = 
+  let
+    !v1 = indexBuffers t1 a1 ix
+    !v2 = indexBuffers t2 a2 ix
+  in (v1, v2)
+indexBuffers (TupRsingle t)   !buffer  !ix
+  | Refl <- reprIsSingle @ScalarType @e @Buffer t = indexBuffer t buffer ix
 
 indexBuffer :: ScalarType e -> Buffer e -> Int -> e
 indexBuffer tR (Buffer arr) ix = unsafePerformIO $ readBuffer tR (MutableBuffer arr) ix
@@ -236,21 +240,13 @@ runBuffers tp st = unsafePerformIO $ do
   return (buffer, r)
 
 unsafeFreezeBuffers :: forall e. TypeR e -> MutableBuffers e -> Buffers e
-unsafeFreezeBuffers TupRunit         ()       = ()
-unsafeFreezeBuffers (TupRpair t1 t2) (b1, b2) = (unsafeFreezeBuffers t1 b1, unsafeFreezeBuffers t2 b2)
-unsafeFreezeBuffers (TupRsingle t)   buffer
-  | Refl <- reprIsSingle @ScalarType @e @MutableBuffer t
-  , Refl <- reprIsSingle @ScalarType @e @Buffer t = unsafeFreezeBuffer buffer
+unsafeFreezeBuffers = mapDistribute (\_ -> unsafeFreezeBuffer)
 
 unsafeFreezeBuffer :: MutableBuffer e -> Buffer e
 unsafeFreezeBuffer (MutableBuffer arr) = Buffer arr
 
 veryUnsafeUnfreezeBuffers :: forall e. TypeR e -> Buffers e -> MutableBuffers e
-veryUnsafeUnfreezeBuffers TupRunit         ()       = ()
-veryUnsafeUnfreezeBuffers (TupRpair t1 t2) (b1, b2) = (veryUnsafeUnfreezeBuffers t1 b1, veryUnsafeUnfreezeBuffers t2 b2)
-veryUnsafeUnfreezeBuffers (TupRsingle t)   buffer
-  | Refl <- reprIsSingle @ScalarType @e @MutableBuffer t
-  , Refl <- reprIsSingle @ScalarType @e @Buffer t = veryUnsafeUnfreezeBuffer buffer
+veryUnsafeUnfreezeBuffers = mapDistribute (\_ -> veryUnsafeUnfreezeBuffer)
 
 veryUnsafeUnfreezeBuffer :: Buffer e -> MutableBuffer e
 veryUnsafeUnfreezeBuffer (Buffer arr) = MutableBuffer arr
