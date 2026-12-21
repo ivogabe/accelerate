@@ -46,7 +46,6 @@ convertPreOpenAcc = \case
   Unit tp e                       -> Unit tp e
   Reshape shr e a                 -> Reshape shr e a
   Generate repr e f               -> Generate repr e f
-  Transform repr sh f g a         -> Transform repr sh f g (convertAcc a)
   Replicate slix sl a             -> Replicate slix sl (convertAcc a)
   Slice slix a sl                 -> Slice slix (convertAcc a) sl
   Map tp f a                      -> Map tp f (convertAcc a)

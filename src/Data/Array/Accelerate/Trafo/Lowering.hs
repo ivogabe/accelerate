@@ -66,27 +66,17 @@ class NFDataOp op => LowerAcc (op :: IsFusible -> Type -> Type) where
                 -> Arg env (In sh s)
                 -> Arg env (Out sh t)
                 -> OperationAcc op env ()
-  mkMap f input output = mkTransform (ArgFun $ identity $ shapeType shr) f input output
+  mkMap (ArgFun f) (ArgArray _ repr sh buffers) output = mkGenerate (ArgFun g) output
     where
-      ArrayR shr _ = argArrayR input
+      g = f `compose` indexFunction repr sh buffers
 
   mkBackpermute :: Arg env (Fun' (sh' -> sh))
                 -> Arg env (In sh t)
                 -> Arg env (Out sh' t)
                 -> OperationAcc op env ()
-  mkBackpermute f input output = mkTransform f (ArgFun $ identity tp) input output
+  mkBackpermute (ArgFun f) (ArgArray _ repr sh buffers) output = mkGenerate (ArgFun g) output
     where
-      ArrayR _ tp = argArrayR input
-
-  -- TODO why does this exist? Transform is an artifact of the old fusion, so should never occur (or should simply be a composition of map and backpermute, in any order)
-  mkTransform   :: Arg env (Fun' (sh' -> sh))
-                -> Arg env (Fun' (s -> t))
-                -> Arg env (In sh s)
-                -> Arg env (Out sh' t)
-                -> OperationAcc op env ()
-  mkTransform (ArgFun f) (ArgFun g) (ArgArray _ repr sh buffers) output = mkGenerate (ArgFun h) output
-    where
-      h = g `compose` indexFunction repr sh buffers `compose` f
+      g = indexFunction repr sh buffers `compose` f
 
   mkGenerate    :: Arg env (Fun' (sh -> t))
                 -> Arg env (Out sh t)
@@ -106,7 +96,7 @@ class NFDataOp op => LowerAcc (op :: IsFusible -> Type -> Type) where
   -- to make sure it is unique. This may be removed during fusion to facilitate
   -- in-place updates
   -- TODO: Perform one map per buffer, instead of one for the whole array
-  -- this gives more freedom to the ILP
+  -- this gives more freedom to fusion
   mkCopy        :: Arg env (In  sh t)
                 -> Arg env (Out sh t)
                 -> OperationAcc op env ()
@@ -143,7 +133,7 @@ class NFDataOp op => LowerAcc (op :: IsFusible -> Type -> Type) where
           (mkShrink in2 (ArgArray Out (ArrayR shr ty2) sh buf2))
 
 
-  mkZip _ _ _ = error "out buffer to mkZip is not a pair"
+  mkZip _ _ _ = internalError "Pair impossible"
 
 
   mkReplicate   :: SliceIndex slix sl co sh
@@ -242,7 +232,7 @@ class NFDataOp op => LowerAcc (op :: IsFusible -> Type -> Type) where
 
         n = case sh of
           TupRpair _ n' -> paramsIn (TupRsingle scalarTypeInt) $ weakenVars (weakenSucc $ weakenSucc weakenId) n'
-          _ -> error "Impossible pair"
+          _ -> internalError "Impossible pair"
 
         -- Awhile condition
         c = Alam (LeftHandSidePair (LeftHandSideSingle $ GroundRscalar scalarTypeInt) $ LeftHandSideWildcard $ buffersR tp)
@@ -281,7 +271,7 @@ class NFDataOp op => LowerAcc (op :: IsFusible -> Type -> Type) where
     = let
         (x, y) = case sh of
           TupRpair x' y' -> (x', y')
-          _ -> error "Impossible pair"
+          _ -> internalError "Impossible pair"
 
         shTmp'  = weakenVars (weakenSucc weakenId) x `TupRpair` TupRsingle (Var (GroundRscalar scalarTypeInt) ZeroIdx)
         shTmp   = weakenVars kTmp shTmp'
@@ -364,10 +354,12 @@ lowerOpenAcc env = travA
           (Aassume $ travE cond)
           $ Fence (IdxSet.singleton ZeroIdx)
           $ lowerOpenAcc (weakenBEnv (weakenSucc weakenId) env) as
+      -- Foreign functions for this target:
       Named.Aforeign repr asm (Named.Alam lhsA _) arg
         | DeclareVars lhs _ value <- declareVars $ lowerArraysR $ lhsToTupR lhsA
         , Just a <- mkForeign repr asm $ value weakenId
                                        -> alet lhs (travA arg) a
+      -- Foreign functions for other targets, use fallback:
       Named.Aforeign repr _ f arg -> case f of
         Named.Alam lhs (Named.Abody a)
           | Exists lhs' <- rebuildLHS lhs
@@ -390,7 +382,7 @@ lowerOpenAcc env = travA
             env'          = weakenBEnv k env
             c'            = case lowerOpenAfun @op env' c of
               Alam lhs' (Abody body) -> Alam lhs' $ Abody $ alet lhsScalarBool body $ Compute $ ArrayInstr (Index $ Var bufferType ZeroIdx) $ Const scalarTypeInt 0
-              Abody _                -> error "It's a long time since we last met"
+              Abody _                -> internalError "Expected unary function"
             f'            = lowerOpenAfun env' f
           in alet lhs (travA i) $ awhileRemoveScalars repr (shared $ lowerArraysR repr) c' f' (value weakenId)
       Named.Use repr array -> lowerUse repr array
@@ -466,7 +458,7 @@ lowerOpenAcc env = travA
               $ alet (LeftHandSideWildcard TupRunit) (mkCopy argDef argOut)
               $ alet (LeftHandSideWildcard TupRunit) (mkPermute argC argMut argSrc)
               $ Return (sh' `TupRpair` valOut)
-      Named.Permute {} -> error "impossible tupr"
+      Named.Permute {} -> internalError "impossible tupr"
 
       Named.Generate (ArrayR shr tp) sh f
         -- generate sh (\_ -> undef) is a pattern commonly used for a permute
@@ -496,27 +488,6 @@ lowerOpenAcc env = travA
               $ aletUnique lhsBf (lowerAlloc (ArrayR shr tp) (valueSh weakenId))
               $ alet (LeftHandSideWildcard TupRunit) (mkGenerate argF argOut)
               $ Return (sh' `TupRpair` valueBf weakenId)
-
-      Named.Transform (ArrayR shrOut tpOut) shExp idxTransform valueTransform a
-        | ArrayR shrIn tpIn <- Named.arrayR a
-        , DeclareVars lhsShIn  kShIn  valueShIn  <- declareVars $ mapTupR GroundRscalar $ shapeType shrIn
-        , DeclareVars lhsIn    kIn    valueIn    <- declareVars $ buffersR tpIn
-        , DeclareVars lhsShOut kShOut valueShOut <- declareVars $ shapeType shrOut
-        , DeclareVars lhsOut   kOut   valueOut   <- declareVars $ buffersR tpOut ->
-          let
-            shOut   = mapVars GroundRscalar $ valueShOut kOut
-            bfOut   = valueOut weakenId
-            env'    = weakenBEnv (kOut .> kShOut .> kIn .> kShIn) env
-            argIdxF = ArgFun $ lowerFun env' idxTransform
-            argValF = ArgFun $ lowerFun env' valueTransform
-            argIn   = ArgArray In  (ArrayR shrIn  tpIn)  (valueShIn (kOut .> kShOut .> kIn)) (valueIn (kOut .> kShOut))
-            argOut  = ArgArray Out (ArrayR shrOut tpOut) shOut bfOut
-          in
-            alet (LeftHandSidePair lhsShIn lhsIn) (travA a)
-              $ alet (mapLeftHandSide GroundRscalar lhsShOut) (Compute $ lowerExp (weakenBEnv (kIn .> kShIn) env) shExp)
-              $ aletUnique lhsOut (lowerAlloc (ArrayR shrOut tpOut) (valueShOut weakenId))
-              $ alet (LeftHandSideWildcard TupRunit) (mkTransform argIdxF argValF argIn argOut)
-              $ Return (shOut `TupRpair` bfOut)
 
       Named.Map tp (Lam lhs (Body expr)) a
         | lowerPreferNoScalar @op
@@ -574,6 +545,20 @@ lowerOpenAcc env = travA
               $ Return (shOut `TupRpair` bfOut)
 
       -- Zip (or a combination of unzip & zip)
+      Named.ZipWith tp (Lam elhs1 (Lam elhs2 (Body e))) a1 a2
+        | lowerPreferNoScalar @op
+        , repr1@(ArrayR ShapeRz _) <- Named.arrayR a1
+        , repr2 <- Named.arrayR a2 ->
+          travA $ Named.OpenAcc
+            $ Named.Alet (LeftHandSideSingle repr1) a1
+            $ Named.OpenAcc
+            $ Named.Alet (LeftHandSideSingle repr2) (weaken (weakenSucc weakenId) a2)
+            $ Named.OpenAcc
+            $ Named.Unit tp
+            $ Let elhs1 (ArrayInstr (Named.Index $ Var repr1 $ SuccIdx ZeroIdx) Nil)
+            $ Let elhs2 (ArrayInstr (Named.Index $ Var repr2 ZeroIdx) Nil)
+            $ mapArrayInstr (weaken $ weakenSucc $ weakenSucc weakenId) e
+
       Named.ZipWith _ (Lam elhs1 (Lam elhs2 (Body e))) a1 a2
         | Just vars <- extractExpVars e
         , ArrayR shr t1 <- Named.arrayR a1
@@ -700,10 +685,10 @@ lowerOpenAcc env = travA
             shIn   = mapVars GroundRscalar $ valueSh (kOut .> kIn)
             shOut' = case valueSh kIn of
               TupRpair sh _ -> sh
-              TupRsingle _  -> error "Impossible pair"
+              TupRsingle _  -> internalError "Impossible pair"
             shOut  = case shIn of
               TupRpair sh _ -> sh
-              TupRsingle _  -> error "Impossible pair"
+              TupRsingle _  -> internalError "Impossible pair"
             k = kOut .> kIn .> kSh
             argF   = ArgFun $ lowerFun (weakenBEnv k env) f
             argDef = fmap (ArgExp . lowerExp (weakenBEnv k env)) def
@@ -795,13 +780,13 @@ lowerOpenAcc env = travA
             shIn  = mapVars GroundRscalar $ valueShIn (kOut .> kShOut .> kIn)
             shIn1 = case valueShIn kIn of
               TupRpair _ (TupRsingle sh) -> sh
-              _ -> error "Impossible pair"
+              _ -> internalError "Impossible pair"
             shOut = case shIn of
               TupRpair sh _ -> TupRpair sh $ mapVars GroundRscalar $ valueShOut kOut
-              _ -> error "Impossible pair"
+              _ -> internalError "Impossible pair"
             shOut' = case valueShIn (kShOut .> kIn) of
               TupRpair sh _ -> TupRpair sh $ valueShOut weakenId
-              _ -> error "Impossible pair"
+              _ -> internalError "Impossible pair"
 
             k = kOut .> kShOut .> kIn .> kShIn
 
@@ -830,10 +815,10 @@ lowerOpenAcc env = travA
             shOut1' = valueSh kIn
             shOut2' = case valueSh (kOut1 .> kIn) of
               TupRpair sh' _ -> sh'
-              _ -> error "Impossible pair"
+              _ -> internalError "Impossible pair"
             shOut2 = case sh of
               TupRpair sh' _ -> sh'
-              _ -> error "Impossible pair"
+              _ -> internalError "Impossible pair"
 
             k = kOut2 .> kOut1 .> kIn .> kSh
 
@@ -921,7 +906,7 @@ fixprimmaybepermute :: forall s sh a aenv. DeclareVars s (Buffers (PrimMaybe (((
 fixprimmaybepermute (DeclareVars lhs w k) =
   DeclareVarsPrimMaybe lhs w $ \w' -> case k w' of
       tag `TupRpair` (TupRunit `TupRpair` ((TupRunit `TupRpair` sh) `TupRpair` a)) -> tag `TupRpair` (TupRunit `TupRpair` (sh `TupRpair` a))
-      _ -> error "impossible tupr"
+      _ -> internalError "impossible tupr"
 
 data PrimMaybeDeclareVars s sh a aenv where
   DeclareVarsPrimMaybe  :: LeftHandSide s (Buffers (PrimMaybe (((),sh),a))) env env'
@@ -1040,7 +1025,7 @@ lowerUnzip buffers lhs (TupRsingle (Var _ idx)) = case lookupVar buffers lhs idx
     lookupVar (TupRpair b1 b2) (LeftHandSidePair l1 l2) ix = case lookupVar b2 l2 ix of
       Right u  -> Right u
       Left ix' -> lookupVar b1 l1 ix'
-    lookupVar _ _ _ = error "Impossible pair"
+    lookupVar _ _ _ = internalError "Impossible pair"
 
 -- Utilities
 --
@@ -1292,7 +1277,7 @@ mkIntersect shr' x y
     mkIntersect' :: ShapeR sh -> ExpVars benv sh -> ExpVars benv sh -> PreOpenExp (ArrayInstr benv) env sh
     mkIntersect' ShapeRz          _                _                = Nil
     mkIntersect' (ShapeRsnoc shr) (TupRpair s1 x1) (TupRpair s2 x2) = mkIntersect' shr s1 s2 `Pair` mkBinary (PrimMin singleType) (paramsIn' x1) (paramsIn' x2)
-    mkIntersect' (ShapeRsnoc _)   _                _                = error "Impossible pair"
+    mkIntersect' (ShapeRsnoc _)   _                _                = internalError "Impossible pair"
 
 mkDefaultFoldSequential :: forall benv op sh e. LowerAcc op => Arg benv (Fun' (e -> e -> e)) -> Maybe (Arg benv (Exp' e)) -> Arg benv (In (sh, Int) e) -> Arg benv (Out sh e) -> OperationAcc op benv ()
 mkDefaultFoldSequential op def argIn = mkGenerate (mkDefaultFoldFunction op def argIn)
@@ -1342,7 +1327,7 @@ mkDefaultScanPrepend dir (ArgExp def) (ArgArray _ repr@(ArrayR (ShapeRsnoc shr) 
         LeftToRight -> mkConstant (TupRsingle scalarTypeInt) 0
         RightToLeft -> case sh of
           TupRpair _ n -> paramsIn (TupRsingle scalarTypeInt) n
-          _ -> error "Impossible pair"
+          _ -> internalError "Impossible pair"
       x = case dir of
         LeftToRight -> mkBinary (PrimSub numType) (Evar $ Var scalarTypeInt ZeroIdx) (mkConstant (TupRsingle scalarType) 1)
         RightToLeft -> Evar $ Var scalarTypeInt ZeroIdx
@@ -1366,7 +1351,7 @@ mkDefaultScanFunction dir inc (ArgFun f) (ArgArray _ repr@(ArrayR (ShapeRsnoc sh
         LeftToRight -> mkBinary (PrimCmp singleType CmpGtEq) y (mkConstant (TupRsingle scalarTypeInt) 0)
         RightToLeft -> case sh of
           TupRpair _ n -> mkBinary (PrimCmp singleType CmpLt) y (paramsIn (TupRsingle scalarTypeInt) n)
-          _ -> error "Impossible pair"
+          _ -> internalError "Impossible pair"
       ix = expVars $ value $ weakenSucc weakenId
       index' = index repr sh input . Pair ix
     in
@@ -1393,10 +1378,10 @@ mkDefaultFoldSegFunction itp (ArgFun f) def (ArgArray _ (ArrayR shr tp) sh input
     let
       x1 = case valueSh weakenId of
         TupRpair _ x' -> expVars x'
-        _ -> error "Impossible pair"
+        _ -> internalError "Impossible pair"
       x2 = case valueSh (weakenSucc' kE) of
         TupRpair _ x' -> expVars x'
-        _ -> error "Impossible pair"
+        _ -> internalError "Impossible pair"
       start  = PrimApp (PrimFromIntegral itp numType) $ index reprSeg shSeg segments $ Pair Nil x1
       end    = PrimApp (PrimFromIntegral itp numType) $ index reprSeg shSeg segments $ Pair Nil $ mkBinary (PrimAdd numType) x2 (mkConstant (TupRsingle scalarTypeInt) 1)
       index' = index (ArrayR shr tp) sh input
@@ -1410,7 +1395,7 @@ mkDefaultFoldSegFunction itp (ArgFun f) def (ArgArray _ (ArrayR shr tp) sh input
 
       fst' :: ExpVars env (a, b) -> ExpVars env a
       fst' (TupRpair a _) = a
-      fst' _ = error "Impossible pair"
+      fst' _ = internalError "Impossible pair"
     in
       Lam lhsSh
         $ Body
@@ -1465,8 +1450,8 @@ indexFull sliceIdx slx sh
 
 uncurry' :: Fun env (a -> b -> c) -> Fun env ((a, b) -> c)
 uncurry' (Lam lhs1 (Lam lhs2 f)) = Lam (LeftHandSidePair lhs1 lhs2) f
-uncurry' (Lam _ (Body _)) = error "impossible: Expression of function type"
-uncurry' (Body _) = error "impossible: Expression of function type"
+uncurry' (Lam _ (Body _)) = internalError "impossible: Expression of function type"
+uncurry' (Body _) = internalError "impossible: Expression of function type"
 
 -- Replaces scalar arrays with expression variables in the state of an awhile loop.
 

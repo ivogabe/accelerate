@@ -219,7 +219,6 @@ usesOfPreAcc withShape countAcc idx = count
       Unit _ e                   -> countE e
       Reshape _ e a              -> countE e  + countA a
       Generate _ e f             -> countE e  + countF f
-      Transform _ sh ix f a      -> countE sh + countF ix + countF f  + countA a
       Replicate _ sh a           -> countE sh + countA a
       Slice _ a sl               -> countE sl + countA a
       Map _ f a                  -> countF f  + countA a

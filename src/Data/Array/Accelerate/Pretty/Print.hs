@@ -160,7 +160,6 @@ prettyPreOpenAcc config ctx prettyAcc extractAcc aenv pacc =
     Unit _ e                        -> ppN "unit"        .$ [ ppE e ]
     Reshape _ sh a                  -> ppN "reshape"     .$ [ ppE sh, ppA a ]
     Generate _ sh f                 -> ppN "generate"    .$ [ ppE sh, ppF f ]
-    Transform _ sh p f a            -> ppN "transform"   .$ [ ppE sh, ppF p, ppF f, ppA a ]
     Replicate _ ix a                -> ppN "replicate"   .$ [ ppE ix, ppA a ]
     Slice _ a ix                    -> ppN "slice"       .$ [ ppE ix, ppA a ]
     Map _ f a                       -> ppN "map"         .$ [ ppF f,  ppA a ]

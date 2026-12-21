@@ -114,7 +114,6 @@ encodePreOpenAcc options encodeAcc pacc =
     Acond e a1 a2                   -> intHost $(hashQ ("Acond" :: String))       <> deep (travE e) <> travA a1 <> travA a2
     Reshape _ sh a                  -> intHost $(hashQ ("Reshape" :: String))     <> deepE sh <> travA a
     Backpermute _ sh f a            -> intHost $(hashQ ("Backpermute" :: String)) <> deepE sh <> travF f  <> travA a
-    Transform _ sh f1 f2 a          -> intHost $(hashQ ("Transform" :: String))   <> deepE sh <> travF f1 <> travF f2 <> travA a
     Replicate spec ix a             -> intHost $(hashQ ("Replicate" :: String))   <> deepE ix <> travA a  <> encodeSliceIndex spec
     Slice spec a ix                 -> intHost $(hashQ ("Slice" :: String))       <> deepE ix <> travA a  <> encodeSliceIndex spec
     Map _ f a                       -> intHost $(hashQ ("Map" :: String))         <> travF f  <> travA a

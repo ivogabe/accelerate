@@ -320,7 +320,6 @@ rebuildPreOpenAcc k av acc =
     Unit tp e                 -> Unit tp         <$> travE e
     Reshape shr e a           -> Reshape shr     <$> travE e <*> k av a
     Generate repr e f         -> Generate repr   <$> travE e <*> travF f
-    Transform repr sh ix f a  -> Transform repr  <$> travE sh <*> travF ix <*> travF f <*> k av a
     Replicate sl slix a       -> Replicate sl    <$> travE slix <*> k av a
     Slice sl a slix           -> Slice sl        <$> k av a <*> travE slix
     Map tp f a                -> Map tp          <$> travF f <*> k av a

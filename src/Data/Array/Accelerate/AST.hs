@@ -303,16 +303,6 @@ data PreOpenAcc (acc :: Type -> Type -> Type) aenv a where
               -> Fun            aenv (sh -> e)                  -- representation function
               -> PreOpenAcc acc aenv (Array sh e)
 
-  -- Hybrid map/backpermute, where we separate the index and value
-  -- transformations.
-  --
-  Transform   :: ArrayR (Array sh' b)
-              -> Exp            aenv sh'                        -- dimension of the result
-              -> Fun            aenv (sh' -> sh)                -- index permutation function
-              -> Fun            aenv (a   -> b)                 -- function to apply at each element
-              ->            acc aenv (Array sh  a)              -- source array
-              -> PreOpenAcc acc aenv (Array sh' b)
-
   -- Replicate an array across one or more dimensions as given by the first
   -- argument
   --
@@ -556,7 +546,6 @@ instance HasArraysR acc => HasArraysR (PreOpenAcc acc) where
   arraysR (Reshape sh _ a)            = let ArrayR _ tR = arrayR a
                                          in arraysRarray sh tR
   arraysR (Generate aR _ _)           = TupRsingle aR
-  arraysR (Transform aR _ _ _ _)      = TupRsingle aR
   arraysR (Replicate slice _ a)       = let ArrayR _ tR = arrayR a
                                          in arraysRarray (sliceDomainR slice) tR
   arraysR (Slice slice a _)           = let ArrayR _ tR = arrayR a
@@ -641,7 +630,6 @@ rnfPreOpenAcc rnfA pacc =
     Unit tp x                 -> rnfTypeR tp `seq` rnfE x
     Reshape shr sh a          -> rnfShapeR shr `seq` rnfE sh `seq` rnfA a
     Generate repr sh f        -> rnfArrayR repr `seq` rnfE sh `seq` rnfF f
-    Transform repr sh p f a   -> rnfArrayR repr `seq` rnfE sh `seq` rnfF p `seq` rnfF f `seq` rnfA a
     Replicate slice sh a      -> rnfSliceIndex slice `seq` rnfE sh `seq` rnfA a
     Slice slice a sh          -> rnfSliceIndex slice `seq` rnfE sh `seq` rnfA a
     Map tp f a                -> rnfTypeR tp `seq` rnfF f `seq` rnfA a
@@ -726,7 +714,6 @@ liftPreOpenAcc liftA pacc =
     Unit tp e                 -> [|| Unit $$(liftTypeR tp) $$(liftE e) ||]
     Reshape shr sh a          -> [|| Reshape $$(liftShapeR shr) $$(liftE sh) $$(liftA a) ||]
     Generate repr sh f        -> [|| Generate $$(liftArrayR repr) $$(liftE sh) $$(liftF f) ||]
-    Transform repr sh p f a   -> [|| Transform $$(liftArrayR repr) $$(liftE sh) $$(liftF p) $$(liftF f) $$(liftA a) ||]
     Replicate slix sl a       -> [|| Replicate $$(liftSliceIndex slix) $$(liftE sl) $$(liftA a) ||]
     Slice slix a sh           -> [|| Slice $$(liftSliceIndex slix) $$(liftA a) $$(liftE sh) ||]
     Map tp f a                -> [|| Map $$(liftTypeR tp) $$(liftF f) $$(liftA a) ||]
@@ -803,7 +790,6 @@ formatPreAccOp = later $ \case
   Anil              -> "Anil"
   Unit{}            -> "Unit"
   Generate{}        -> "Generate"
-  Transform{}       -> "Transform"
   Reshape{}         -> "Reshape"
   Replicate{}       -> "Replicate"
   Slice{}           -> "Slice"

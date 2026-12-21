@@ -145,13 +145,6 @@ matchPreOpenAcc matchAcc = match
       , Just Refl <- matchFun f1  f2
       = Just Refl
 
-    match (Transform _ sh1 ix1 f1 a1) (Transform _ sh2 ix2 f2 a2)
-      | Just Refl <- matchExp sh1 sh2
-      , Just Refl <- matchFun ix1 ix2
-      , Just Refl <- matchFun f1  f2
-      , Just Refl <- matchAcc a1  a2
-      = Just Refl
-
     match (Replicate si1 ix1 a1) (Replicate si2 ix2 a2)
       | Just Refl <- matchSliceIndex si1 si2
       , Just Refl <- matchExp ix1 ix2
