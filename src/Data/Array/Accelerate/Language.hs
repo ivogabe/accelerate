@@ -625,15 +625,15 @@ scanl f (Exp x) (Acc a) = Acc $ SmartAcc $ Scan LeftToRight (eltR @a) (unExpBina
 -- >     res = scanl f e arr
 --
 -- >>> let vec       = fromList (Z:.10) [0..] :: Vector Int
--- >>> let (res,sum) = run $ scanl' (+) 0 (use vec)
--- >>> res
+-- >>> let (res1,sum') = run $ scanl' (+) 0 (use vec)
+-- >>> res1
 -- Vector (Z :. 10) [0,0,1,3,6,10,15,21,28,36]
--- >>> sum
+-- >>> sum'
 -- Scalar Z [45]
 --
 -- >>> let mat        = fromList (Z:.4:.10) [0..] :: Matrix Int
--- >>> let (res,sums) = run $ scanl' (+) 0 (use mat)
--- >>> res
+-- >>> let (res2,sums) = run $ scanl' (+) 0 (use mat)
+-- >>> res2
 -- Matrix (Z :. 4 :. 10)
 --   [ 0,  0,  1,  3,   6,  10,  15,  21,  28,  36,
 --     0, 10, 21, 33,  46,  60,  75,  91, 108, 126,
