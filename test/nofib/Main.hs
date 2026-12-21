@@ -11,7 +11,7 @@
 module Main where
 
 import Data.Array.Accelerate.Test.NoFib
-import Data.Array.Accelerate.Interpreter.Simple
+import Data.Array.Accelerate.Interpreter
 
 import System.Environment
 import Test.Tasty

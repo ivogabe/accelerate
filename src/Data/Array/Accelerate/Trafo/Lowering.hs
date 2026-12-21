@@ -300,7 +300,7 @@ class NFDataOp op => LowerAcc (op :: IsFusible -> Type -> Type) where
               $ Body
               $ Pair
                   (expVars $ valueSh $ weakenSucc weakenId)
-                  (mkBinary (PrimAdd numType) (Evar (Var scalarTypeInt ZeroIdx)) (mkConstant (TupRsingle scalarTypeInt) 0))
+                  (mkBinary (PrimAdd numType) (Evar (Var scalarTypeInt ZeroIdx)) (mkConstant (TupRsingle scalarTypeInt) 1))
       in
         alet (LeftHandSideSingle $ GroundRscalar scalarTypeInt) (Compute $ mkBinary (PrimAdd numType) (paramsIn (TupRsingle scalarTypeInt) y) $ mkConstant (TupRsingle scalarTypeInt) 1)
           $ aletUnique lhsTmp (lowerAlloc (ArrayR shr tp) $ groundToExpVar (shapeType shr) shTmp')

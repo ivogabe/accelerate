@@ -823,10 +823,10 @@ evalBNot :: IntegralType a -> (a -> a)
 evalBNot ty | IntegralDict <- integralDict ty = complement
 
 evalBShiftL :: IntegralType a -> ((a, Int) -> a)
-evalBShiftL ty | IntegralDict <- integralDict ty = uncurry shiftL
+evalBShiftL ty | IntegralDict <- integralDict ty = uncurry unsafeShiftL
 
 evalBShiftR :: IntegralType a -> ((a, Int) -> a)
-evalBShiftR ty | IntegralDict <- integralDict ty = uncurry shiftR
+evalBShiftR ty | IntegralDict <- integralDict ty = uncurry unsafeShiftR
 
 evalBRotateL :: IntegralType a -> ((a, Int) -> a)
 evalBRotateL ty | IntegralDict <- integralDict ty = uncurry rotateL
