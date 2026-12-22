@@ -61,6 +61,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             binutils-gold \
+            coinor-cbc \
             pkg-config
 
       - name: "Setup Haskell"
@@ -74,8 +75,6 @@ jobs:
       - name: "Update Cabal"
         run: cabal update
 
-      # TODO enable tests once we have Interpreter working
-      # config_opts=('--enable-tests' '--test-show-details=direct')
       - name: "Configure"
         run: |
           local_file='cabal.project.local'
@@ -86,7 +85,7 @@ jobs:
             local_file="${cabal_project}.local"
           fi
           echo "CABAL_OPTS=${CABAL_OPTS}" | tee -a "${GITHUB_ENV}"
-          config_opts=('--disable-tests')
+          config_opts=('--enable-tests' '--test-show-details=direct')
           if [ "${{ matrix.mode }}" = 'debug' ] ; then
             config_opts+=('-f' 'bounds-checks')
             config_opts+=('-f' 'debug')
@@ -137,11 +136,9 @@ jobs:
         # <https://github.com/haskell/cabal/issues/8725>
         run: cabal haddock all $CABAL_OPTS --disable-documentation
 
-      # TODO enable doctest when fixed
-      # <https://github.com/AccelerateHS/accelerate/issues/598>
-      # - name: "Test doctest (Linux, release)"
-      #   if: runner.os == 'Linux' && matrix.mode == 'release'
-      #   run: cabal test doctest $CABAL_OPTS
+      - name: "Test doctest (Linux, release)"
+        if: runner.os == 'Linux' && matrix.mode == 'release'
+        run: tools/doctest.sh
 
       - name: "Test nofib (!Windows, release)"
         if: runner.os != 'Windows' && matrix.mode == 'release'
@@ -184,6 +181,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             binutils-gold \
+            coinor-cbc \
             pkg-config
 
       - name: "Setup Haskell"
