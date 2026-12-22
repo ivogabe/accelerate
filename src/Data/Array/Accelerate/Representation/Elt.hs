@@ -20,6 +20,7 @@ import Data.Primitive.Vec
 
 import Control.Monad.ST
 import Data.List                                                    ( intercalate )
+import Data.Maybe                                                   ( isJust )
 import Data.Primitive.ByteArray
 import Foreign.Storable
 import Language.Haskell.TH.Extra
@@ -101,12 +102,19 @@ showElt :: TypeR e -> e -> String
 showElt t v = showsElt t v ""
 
 showsElt :: TypeR e -> e -> ShowS
-showsElt = tuple
+showsElt = go
   where
-    tuple :: TypeR e -> e -> ShowS
-    tuple TupRunit         ()       = showString "()"
-    tuple (TupRpair t1 t2) (e1, e2) = showString "(" . tuple t1 e1 . showString ", " . tuple t2 e2 . showString ")"
-    tuple (TupRsingle tp)  val      = scalar tp val
+    go :: TypeR e -> e -> ShowS
+    go tp e
+      | Just tup <- extractTuple tp e =
+        showString "T" . shows (length tup)
+        . foldr (flip (.)) id tup
+      | otherwise = pairs tp e
+
+    pairs :: TypeR e -> e -> ShowS
+    pairs TupRunit         ()       = showString "()"
+    pairs (TupRpair t1 t2) (e1, e2) = showString "(" . go t1 e1 . showString ", " . pairs t2 e2 . showString ")"
+    pairs (TupRsingle tp)  val      = scalar tp val
 
     scalar :: ScalarType e -> e -> ShowS
     scalar (SingleScalarType t) e = single t e
@@ -141,6 +149,26 @@ showsElt = tuple
       | SingleDict <- singleDict s
       = showString
       $ "<" ++ intercalate ", " ((\v -> single s v "") <$> listOfVec vec) ++ ">"
+
+    -- Tries to extract the representation of a tuple.
+    -- Tuples are represented as a snoc-list built with
+    -- pairs and nil.
+    -- The tuple is returned a list of pretty-printed
+    -- elements, in reverse order.
+    extractTuple :: TypeR e -> e -> Maybe [ShowS]
+    extractTuple TupRunit        ()      = Just []
+    extractTuple (TupRpair ts t) (es, e) = (current :) <$> extractTuple ts es
+      where
+        current
+          -- Avoid duplicate parentheses for () and pairs which don't form a tuple
+          | needsParens t e = showString " (" . go t e . showString ")"
+          | otherwise       = showString " " . go t e
+    extractTuple _               _       = Nothing
+
+    needsParens :: TypeR e -> e -> Bool
+    needsParens TupRunit _ = False
+    needsParens repr'@(TupRpair _ _) es = isJust $ extractTuple repr' es
+    needsParens _ _ = False
 
 liftElt :: TypeR t -> t -> CodeQ t
 liftElt TupRunit         ()    = [|| () ||]

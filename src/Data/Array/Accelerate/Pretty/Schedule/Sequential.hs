@@ -20,6 +20,8 @@ import Data.Array.Accelerate.AST.Kernel
 import Data.Array.Accelerate.AST.LeftHandSide
 import Data.Array.Accelerate.AST.Schedule.Sequential
 import Data.Array.Accelerate.Pretty.Operation
+import Data.Array.Accelerate.Representation.Array
+import Data.Array.Accelerate.Representation.Shape
 import Data.Array.Accelerate.Representation.Type
 
 import Prettyprinter
@@ -85,6 +87,8 @@ prettySeqSchedule env = \case
     -> hang 2 $ group $ vsep [annotate Statement "assert", prettyText msg, prettyExp (val env) cond]
   Aassume cond
     -> hang 2 $ group $ vsep [annotate Statement "assume", prettyExp (val env) cond]
+  Atrace msg t
+    -> hang 2 $ group $ vsep [annotate Statement "atrace", prettyText msg, prettyArrayDescriptors env t]
   where
     notReturn Return{} = False
     notReturn _        = True
@@ -116,3 +120,13 @@ prettyKernelFun env fun args = case prettyKernel of
   PrettyKernelFun prettyKernelAsFun ->
     prettyKernelAsFun fun
       <> hardline <> indent 2 (prettySArgs env args)
+
+prettyArrayDescriptors :: Val' env -> ArrayDescriptors env t -> Adoc
+prettyArrayDescriptors env = prettyTupR (prettyArrayDescriptor env) 10
+
+prettyArrayDescriptor :: Val' env -> Precedence -> ArrayDescriptor env t -> Adoc
+prettyArrayDescriptor env p (ArrayDescriptor (ArrayR shr _) sh buffer) = parensIf (p > 0) $ prettyModifier In <+> sh' <+> prettyVars (val env) 10 buffer
+  where
+    sh' = case shr of
+      ShapeRz -> "Z"
+      _ -> "(" <> prettyShapeVars (val env) sh <> ")"

@@ -259,7 +259,7 @@ rnfUniqueness Unique = ()
 rnfUniqueness Shared = ()
 
 data ArrayDescriptor env a where
-  ArrayDescriptor :: ShapeR sh
+  ArrayDescriptor :: ArrayR (Array sh e)
                   -> GroundVars env sh
                   -> GroundVars env (Buffers e)
                   -> ArrayDescriptor env (Array sh e)
@@ -270,7 +270,7 @@ weakenArrayDescriptors :: env :> env' -> ArrayDescriptors env a -> ArrayDescript
 weakenArrayDescriptors k = mapTupR (weakenArrayDescriptor k)
 
 weakenArrayDescriptor :: env :> env' -> ArrayDescriptor env a -> ArrayDescriptor env' a
-weakenArrayDescriptor k (ArrayDescriptor shr sh buffers) = ArrayDescriptor shr (weakenVars k sh) (weakenVars k buffers)
+weakenArrayDescriptor k (ArrayDescriptor repr sh buffers) = ArrayDescriptor repr (weakenVars k sh) (weakenVars k buffers)
 
 arrayDescriptorIdxSet :: ArrayDescriptor env t -> IdxSet env
 arrayDescriptorIdxSet (ArrayDescriptor _ sh buffers) = IdxSet.fromVars sh `IdxSet.union` IdxSet.fromVars buffers
@@ -282,7 +282,7 @@ encodeArrayDescriptors :: ArrayDescriptors env t -> Builder
 encodeArrayDescriptors = encodeTupR encodeArrayDescriptor
 
 encodeArrayDescriptor :: ArrayDescriptor env t -> Builder
-encodeArrayDescriptor (ArrayDescriptor shr sh buffer) = encodeShapeR shr <> encodeGroundVars sh <> encodeGroundVars buffer
+encodeArrayDescriptor (ArrayDescriptor (ArrayR shr tp) sh buffer) = encodeShapeR shr <> encodeTypeR tp <> encodeGroundVars sh <> encodeGroundVars buffer
 
 -- | The arguments to be passed to an operation of type `t`.
 -- This type is represented as a cons list, separated by (->) and ending
@@ -600,7 +600,7 @@ reindexArrayDescriptors :: (Applicative f) => ReindexPartial f env env' -> Array
 reindexArrayDescriptors k = traverseTupR (reindexArrayDescriptor k)
 
 reindexArrayDescriptor :: Applicative f => ReindexPartial f env env' -> ArrayDescriptor env a -> f (ArrayDescriptor env' a)
-reindexArrayDescriptor k (ArrayDescriptor shr sh buffers) = ArrayDescriptor shr <$> reindexVars k sh <*> reindexVars k buffers
+reindexArrayDescriptor k (ArrayDescriptor repr sh buffers) = ArrayDescriptor repr <$> reindexVars k sh <*> reindexVars k buffers
 
 reindexAfun :: Applicative f => ReindexPartial f env env' -> PreOpenAfun exe env t -> f (PreOpenAfun exe env' t)
 reindexAfun r (Abody poa) = Abody <$> reindexAcc r poa
@@ -707,7 +707,7 @@ instance NFDataOp op => NFData' (ExecOp op) where
   rnf' (ExecOp !_ op) = rnfOp op
 
 instance NFData' (ArrayDescriptor env) where
-  rnf' (ArrayDescriptor shr sh buffers) = rnfShapeR shr `seq` rnfGroundVars sh `seq` rnfGroundVars buffers
+  rnf' (ArrayDescriptor repr sh buffers) = rnfArrayR repr `seq` rnfGroundVars sh `seq` rnfGroundVars buffers
 
 instance NFData' exe => NFData (PreOpenAfun exe env a) where
   rnf (Abody a) = rnf a

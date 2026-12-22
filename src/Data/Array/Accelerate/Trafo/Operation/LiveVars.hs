@@ -446,7 +446,7 @@ reEnvArg re (ArgFun f)    = ArgFun $ mapArrayInstrFun (reEnvArrayInstr re) f
 reEnvArg re (ArgArray m repr sh buffers) = ArgArray m repr (expectJust $ reEnvVars re sh) (expectJust $ reEnvVars re buffers)
 
 reEnvArrayDescriptors :: ReEnv env subenv -> ArrayDescriptors env t -> TupR (ArrayDescriptor subenv) t
-reEnvArrayDescriptors re = mapTupR (\(ArrayDescriptor shr sh buffer) -> ArrayDescriptor shr (expectJust $ reEnvVars re sh) (expectJust $ reEnvVars re buffer))
+reEnvArrayDescriptors re = mapTupR (\(ArrayDescriptor repr sh buffer) -> ArrayDescriptor repr (expectJust $ reEnvVars re sh) (expectJust $ reEnvVars re buffer))
 
 -- Captures existential f'
 data ReEnvSubArgs subenv f where

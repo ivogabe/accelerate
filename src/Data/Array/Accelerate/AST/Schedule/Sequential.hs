@@ -21,7 +21,6 @@ module Data.Array.Accelerate.AST.Schedule.Sequential (
 
 import Data.Array.Accelerate.AST.Exp
 import Data.Array.Accelerate.AST.Var
-import Data.Array.Accelerate.Error
 import Data.Array.Accelerate.Type
 import Data.Array.Accelerate.Representation.Array
 import Data.Array.Accelerate.Representation.Shape
@@ -129,6 +128,10 @@ data SeqSchedule (kernel :: (Type -> Type)) env t where
   Aassume :: Exp env PrimBool
           -> SeqSchedule kernel env ()
 
+  Atrace  :: Text
+          -> ArrayDescriptors env t
+          -> SeqSchedule kernel env ()
+
 data SeqScheduleFun kernel env t where
   Slam  :: GLeftHandSide s env env'
         -> SeqScheduleFun kernel env' t
@@ -184,8 +187,8 @@ convertSchedule' config (Operation.Acond var true false) = Acond var (convertSch
 convertSchedule' config (Operation.Awhile us condition step initial) = Awhile us (convertScheduleFun'' config condition) (convertScheduleFun'' config step) initial
 convertSchedule' _      (Operation.Aassert msg cond) = Alet (LeftHandSideWildcard TupRunit) TupRunit (Aassert msg cond) $ Compute $ Const scalarTypeWord8 0
 convertSchedule' _      (Operation.Aassume cond) = Alet (LeftHandSideWildcard TupRunit) TupRunit (Aassume cond) $ Compute $ Const scalarTypeWord8 0
+convertSchedule' _      (Operation.Atrace msg desc) = Alet (LeftHandSideWildcard TupRunit) TupRunit (Atrace msg desc) $ Compute $ Const scalarTypeWord8 0
 convertSchedule' config (Operation.Fence _ next) = convertSchedule' config next
-convertSchedule' _      Operation.Atrace{} = internalError "TODO: Implement Atrace in sequential schedule"
 
 convertScheduleFun''
   :: forall kernel env t.
@@ -212,6 +215,7 @@ rnfSchedule' (Acond var true false) = rnfExpVar var `seq` rnfSchedule' true `seq
 rnfSchedule' (Awhile us condition step initial) = rnfTupR rnfUniqueness us `seq` rnfScheduleFun condition `seq` rnfScheduleFun step `seq` rnfGroundVars initial
 rnfSchedule' (Aassert msg cond) = rnf msg `seq` rnfOpenExp cond
 rnfSchedule' (Aassume cond) = rnfOpenExp cond
+rnfSchedule' (Atrace msg desc) = rnf msg `seq` rnf' desc
 
 rnfScheduleFun :: IsKernel kernel => SeqScheduleFun kernel env t -> ()
 rnfScheduleFun (Slam lhs f) = rnfLeftHandSide rnfGroundR lhs `seq` rnfScheduleFun f

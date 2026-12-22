@@ -38,7 +38,7 @@ module Data.Array.Accelerate.Interpreter (
   InterpretKernel,
 
   -- Other backends may use these for host-side computations
-  evalExp, EvalArrayInstr(..)
+  evalExp, EvalArrayInstr(..), evalAtrace
 ) where
 
 import Prelude                                                      hiding (take, (!!), sum)
@@ -72,6 +72,7 @@ import Data.Array.Accelerate.Type
 
 import Control.Concurrent.MVar
 import Control.Monad (when, unless)
+import Control.Monad.IO.Class
 import Control.Monad.ST
 import Data.Bits
 import Data.Functor.Identity
@@ -275,6 +276,7 @@ executeSchedule !env = \case
     let result = runIdentity $ evalExp cond (evalArrayInstrDefault env)
     unless (result == 1) $ errorWithoutStackTrace $ "\n*** Assertion failed: " ++ T.unpack msg
   S.Aassume _ -> return ()
+  S.Atrace msg desc -> evalAtrace msg desc (\var -> return $ prj (varIdx var) env)
 
 executeAwhile
   :: Val env
@@ -340,6 +342,54 @@ evalOp op args env = case op of
     -> iterM shr sh $ \ix ->
         let (cond, ((), (ix', e))) = indexBuffers tp buffers (toIndex shr sh ix)
         in when (cond == 1) $ writeBuffers tp' buffers' (toIndex shr' sh' ix') e
+
+evalAtrace :: forall m env t. MonadIO m => T.Text -> ArrayDescriptors env t -> (forall e. GroundVar env e -> m e) -> m ()
+evalAtrace msg descs get = do
+  liftIO $ putStrLn (T.unpack msg ++ ":")
+  foldMapMTupR putArrayDescriptor descs
+  where
+    gets :: GroundVars env e -> m e
+    gets (TupRsingle v) = get v
+    gets (TupRpair v1 v2) = (,) <$> gets v1 <*> gets v2
+    gets TupRunit = return ()
+
+    putArrayDescriptor :: ArrayDescriptor env a -> m ()
+    putArrayDescriptor (ArrayDescriptor (ArrayR shr tp) shVars bufferVars) = do
+      sh <- gets shVars
+      buffers <- gets bufferVars
+      liftIO $ case shr of
+        ShapeRz -> do
+          putStr "["
+          printAtIndex tp buffers 0
+          putStrLn "]"
+        ShapeRsnoc ShapeRz -> do
+          let ((), sz) = sh
+          putStr $ "(Z :. " ++ show sz ++ ") ["
+
+          when (sz /= 0) $ do
+            -- Peel first iteration out of the loop
+            printAtIndex tp buffers 0
+            iterM shr ((), sz - 1) $ \((), i) -> do
+              putStr ", "
+              printAtIndex tp buffers (i + 1)
+          putStrLn "]"
+        ShapeRsnoc _ -> do
+          putStr $ "(" ++ showShape shr sh ++ ")\n   ["
+          let sz = size shr sh
+          let (_, szInner) = sh -- Extract size of innermost dimension
+
+          when (sz /= 0) $ do
+            printAtIndex tp buffers 0
+            iterM (ShapeRsnoc ShapeRz) ((), sz - 1) $ \((), i') -> do
+              let i = i' + 1
+              putStr ","
+              when (i `rem` szInner == 0) $ putStr "\n   "
+              putStr " "
+              printAtIndex tp buffers i
+          putStrLn "]"
+
+    printAtIndex :: TypeR e -> Buffers e -> Int -> IO ()
+    printAtIndex tp buffers idx = putStr $ showElt tp $ indexBuffers tp buffers idx
 
 -- Scalar expression evaluation
 -- ----------------------------

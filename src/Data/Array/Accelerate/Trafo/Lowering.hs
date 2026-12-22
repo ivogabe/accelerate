@@ -952,10 +952,10 @@ lowerLHS env (LeftHandSideWildcard repr)      = LoweredLHS env $ LeftHandSideWil
 lowerLHS env (LeftHandSidePair l1 l2)
   | LoweredLHS env1 l1' <- lowerLHS env  l1
   , LoweredLHS env2 l2' <- lowerLHS env1 l2 = LoweredLHS env2 $ LeftHandSidePair l1' l2'
-lowerLHS env (LeftHandSideSingle (ArrayR shr tp))
+lowerLHS env (LeftHandSideSingle repr@(ArrayR shr tp))
   | DeclareVars lhsSh kSh valueSh <- declareVars $ mapTupR GroundRscalar $ shapeType shr
   , DeclareVars lhsBf kBf valueBf <- declareVars $ buffersR tp
-  = LoweredLHS (mapEnv (weakenArrayDescriptor $ kBf .> kSh) env `Push` ArrayDescriptor shr (valueSh kBf) (valueBf weakenId)) $ LeftHandSidePair lhsSh lhsBf
+  = LoweredLHS (mapEnv (weakenArrayDescriptor $ kBf .> kSh) env `Push` ArrayDescriptor repr (valueSh kBf) (valueBf weakenId)) $ LeftHandSidePair lhsSh lhsBf
 
 addShapeAssumes :: BEnv benv aenv -> OperationAcc op (benv, Word8) a -> OperationAcc op benv a
 addShapeAssumes env acc =
@@ -966,7 +966,7 @@ addShapeAssumes env acc =
 
 shapeAssumes :: BEnv benv aenv -> Exp benv PrimBool
 shapeAssumes Empty = Const scalarTypeWord8 1
-shapeAssumes (env `Push` ArrayDescriptor shr sh _) =
+shapeAssumes (env `Push` ArrayDescriptor (ArrayR shr _) sh _) =
   mkBinary PrimLAnd (shapeAssumes env) (go shr sh)
   where
     go :: ShapeR sh -> GroundVars benv sh -> Exp benv PrimBool

@@ -24,6 +24,7 @@ import qualified Data.Array.Accelerate.AST.IdxSet as IdxSet
 import Data.Array.Accelerate.AST.Kernel
 import Data.Array.Accelerate.AST.LeftHandSide
 import Data.Array.Accelerate.AST.Schedule.Uniform
+import Data.Array.Accelerate.Representation.Array
 import Data.Array.Accelerate.Representation.Type
 import Data.Array.Accelerate.Representation.Shape
 import Data.Array.Accelerate.Trafo.Schedule.Uniform.Substitution ()
@@ -308,7 +309,7 @@ prettyArrayDescriptors :: Val' env -> ArrayDescriptors env t -> Adoc
 prettyArrayDescriptors env = prettyTupR (prettyArrayDescriptor env) 10
 
 prettyArrayDescriptor :: Val' env -> Precedence -> ArrayDescriptor env t -> Adoc
-prettyArrayDescriptor env p (ArrayDescriptor shr sh buffer) = parensIf (p > 0) $ prettyModifier In <+> sh' <+> prettyVars env 10 buffer
+prettyArrayDescriptor env p (ArrayDescriptor (ArrayR shr _) sh buffer) = parensIf (p > 0) $ prettyModifier In <+> sh' <+> prettyVars env 10 buffer
   where
     sh' = case shr of
       ShapeRz -> "Z"
