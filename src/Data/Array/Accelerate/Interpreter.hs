@@ -36,6 +36,9 @@ module Data.Array.Accelerate.Interpreter (
   Interpreter,
   SequentialSchedule,
   InterpretKernel,
+
+  -- Other backends may use these for host-side computations
+  evalExp, EvalArrayInstr(..)
 ) where
 
 import Prelude                                                      hiding (take, (!!), sum)
