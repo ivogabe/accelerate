@@ -113,7 +113,7 @@ showsElt = go
 
     pairs :: TypeR e -> e -> ShowS
     pairs TupRunit         ()       = showString "()"
-    pairs (TupRpair t1 t2) (e1, e2) = showString "(" . go t1 e1 . showString ", " . pairs t2 e2 . showString ")"
+    pairs (TupRpair t1 t2) (e1, e2) = showString "(" . pairs t1 e1 . showString ", " . go t2 e2 . showString ")"
     pairs (TupRsingle tp)  val      = scalar tp val
 
     scalar :: ScalarType e -> e -> ShowS
