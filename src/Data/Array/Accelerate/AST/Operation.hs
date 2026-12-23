@@ -117,7 +117,7 @@ data PreOpenAcc (exe :: Type -> Type) env a where
   -- This constructor may only occur before fusion.
   --
   Manifest :: GroundVar env (Buffer e)
-           -> PreOpenAcc exe env (Buffer e)
+           -> PreOpenAcc (ExecOp op) env (Buffer e)
 
   -- | Evaluates the expression and returns its value.
   --

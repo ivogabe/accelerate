@@ -177,7 +177,6 @@ convertSchedule'
 convertSchedule' config (Operation.Exec op args)
   | CompiledKernelFun kernel args' <- compileKernelFun @env @kernel config op args = Exec (kernelMetadata kernel) kernel args'
 convertSchedule' _      (Operation.Return vars) = Return vars
-convertSchedule' _      (Operation.Manifest var) = Return $ TupRsingle var
 convertSchedule' _      (Operation.Compute expr) = Compute expr
 convertSchedule' config (Operation.Alet lhs us bnd expr) = Alet lhs us (convertSchedule' config bnd) (convertSchedule' config expr)
 convertSchedule' _      (Operation.Alloc shr tp sh) = Alloc shr tp sh
