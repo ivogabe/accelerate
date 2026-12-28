@@ -498,6 +498,13 @@ library
         Data.Array.Accelerate.Trafo.Operation.Simplify
         Data.Array.Accelerate.Trafo.Operation.Substitution
         Data.Array.Accelerate.Trafo.Operation.LiveVars
+        Data.Array.Accelerate.Trafo.Fusion
+        Data.Array.Accelerate.Trafo.Fusion.Constraint
+        Data.Array.Accelerate.Trafo.Fusion.Environment
+        Data.Array.Accelerate.Trafo.Fusion.Monad
+        Data.Array.Accelerate.Trafo.Fusion.Operation
+        Data.Array.Accelerate.Trafo.Fusion.Solver
+        Data.Array.Accelerate.Trafo.Fusion.Substitution
         Data.Array.Accelerate.Trafo.Partitioning.ILP
         Data.Array.Accelerate.Trafo.Partitioning.ILP.Clustering
         Data.Array.Accelerate.Trafo.Partitioning.ILP.ConstraintLanguage

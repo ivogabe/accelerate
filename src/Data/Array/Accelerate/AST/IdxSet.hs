@@ -18,7 +18,7 @@ module Data.Array.Accelerate.AST.IdxSet (
   fromList, fromList', fromVarList, fromVars, map,
   singleton, singletonVar, first, null,
   toList, rnfIdxSet,
-  envForEach
+  envForEach, envMapEach, envMapMEach
 ) where
 
 import Prelude hiding (drop, (>>=), map, null)
@@ -235,3 +235,27 @@ envForEach env0 (IdxSet set0) f = go env0 set0
     go _ PEnd = pure ()
     go (Push env _) (PNone set) = go env set
     go (Push env b) (PPush set _) = f b *> go env set
+
+-- | Applies a map over all indices in the IdxSet.
+-- Bindings not in the IdxSet are not altered.
+envMapEach
+  :: forall f env.
+     (forall t. f t -> f t) -> Env f env -> IdxSet env -> Env f env
+envMapEach f env0 (IdxSet set0) = go env0 set0
+  where
+    go :: Env f env' -> PartialEnv Present env' -> Env f env'
+    go env PEnd = env
+    go (Push env b) (PNone set)   = Push (go env set) b
+    go (Push env b) (PPush set _) = Push (go env set) (f b)
+
+-- | Variant of 'envMapEach', where the mapping runs in a monad.
+envMapMEach
+  :: forall m f env.
+     Applicative m
+  => (forall t. f t -> m (f t)) -> Env f env -> IdxSet env -> m (Env f env)
+envMapMEach f env0 (IdxSet set0) = go env0 set0
+  where
+    go :: Env f env' -> PartialEnv Present env' -> m (Env f env')
+    go env PEnd = pure env
+    go (Push env b) (PNone set)   = Push <$> go env set <*> pure b
+    go (Push env b) (PPush set _) = Push <$> go env set <*> f b
