@@ -61,16 +61,11 @@ data InfoInplace t where
   InfoShared :: InfoInplace t
   -- TODO: InfoUnique :: {- ... -> -} InfoInplace t
 
-freshInfoStatic :: FusionM (Info t)
-freshInfoStatic = do
-  t <- fresh CTypeTime
-  return $ Info (Just t) [] InfoNonFusible InfoShared
-
 data Transformed env t where
   TransformedTo :: Idx env t -> Transformed env t
   TransformedNotYet :: Transformed env t
 
-block' :: AEnv env -> (AEnv env -> FusionM a) -> FusionM (Block, a)
+block' :: AEnv env -> (AEnv env -> FusionM a) -> FusionM a
 block' env f = block (f $ mapEnv strip env)
   where
     strip :: Info t -> Info t

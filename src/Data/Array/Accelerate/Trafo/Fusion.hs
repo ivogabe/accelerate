@@ -94,14 +94,16 @@ convertSingle
      FusionOp op
   => AEnv env
   -> OperationAcc op env t
-  -> FusionM (Block, Phase1 Phase2Single op env t)
+  -> FusionM (CVar Time, Phase1 Phase2Single op env t)
 convertSingle env acc = do
-  (b, phase1) <- block' env $ \env' ->
+  phase1 <- block' env $ \env' ->
     convert env' acc
 
-  blockInputs env (blockStart b) (reads1 phase1) (writes1 phase1)
+  t <- freshTime
 
-  return (b, phase1{ phase2 = asSingle . phase2 phase1 })
+  blockInputs env t (reads1 phase1) (writes1 phase1)
+
+  return (t, phase1{ phase2 = asSingle . phase2 phase1 })
 
 convertBlock
   :: forall op env t.
@@ -146,15 +148,12 @@ convert env = \case
 
     -- Start new blocks, to not mix contents of branches with operations
     -- outside this branch.
-    (blockTrue,  true')  <- block' env $ \env' -> convert env' true
-    (blockFalse, false') <- block' env $ \env' -> convert env' false
+    true'  <- block' env $ \env' -> convert env' true
+    false' <- block' env $ \env' -> convert env' false
 
     let readSet = IdxSet.singletonVar cond `IdxSet.union` reads1 true' `IdxSet.union` reads1 false'
     let writeSet = writes1 true' `IdxSet.union` writes1 false'
     blockInputs env t readSet writeSet
-
-    constraint $ CTimeBefore t $ blockStart blockTrue
-    constraint $ CTimeBefore t $ blockStart blockFalse
 
     return $ Phase1 readSet writeSet $ \solution -> Phase2AsSingle $ Phase2Single $
       \k ->
@@ -208,12 +207,13 @@ convert env = \case
   -- Let binding, not of an Exec node
   Alet lhs us bnd body -> do
     -- Handle binding
-    (b, bnd') <- block' env $ \env' -> convert env' bnd
+    bnd' <- block' env $ \env' -> convert env' bnd
+    tBnd <- freshTime
 
     -- Handle inputs, effects and output of binding
-    blockInputs env (blockStart b) (reads1 bnd') (writes1 bnd')
-    let env' = blockEffects env (blockEnd b) (reads1 bnd') (writes1 bnd')
-    let env'' = pushA env' lhs us (blockEnd b)
+    blockInputs env tBnd (reads1 bnd') (writes1 bnd')
+    let env' = blockEffects env tBnd (reads1 bnd') (writes1 bnd')
+    let env'' = pushA env' lhs us tBnd
 
     -- Handle body
     body' <- convertBlock env'' body
@@ -230,7 +230,7 @@ convert env = \case
           Phase2Block body'' = phase2 body' solution
         in
           AccBlockLet
-            (solutionLookup (blockEnd b) solution)
+            (solutionLookup tBnd solution)
             lhs
             us
             bnd''
