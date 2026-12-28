@@ -13,7 +13,8 @@
 
 module Data.Array.Accelerate.Trafo.Fusion.Operation (
   FusionOp(..), FusionOpM, freshDir, dirConst,
-  inputFusible, inputStrict, outputFusible, outputStrict
+  inputFusible, inputStrict, outputFusible, outputStrict,
+  runFusionOpM
 ) where
 
 import Data.Array.Accelerate.AST.Operation
@@ -66,7 +67,7 @@ inputFusible dir (ArgArray _ _ _ bs) = do
   env <- FusionOpM get
   let
     f :: Info t -> FusionM (Info t)
-    f (Info mt' readers fusion@(InfoFusible dir' _) inplace) = do
+    f (Info mt' readers fusion inplace) = do
       -- Vertical or diagonal fusion: check if the producer was fusible
       case (mt', fusion) of
         (Just t', InfoFusible dir' _) -> do

@@ -43,7 +43,8 @@ module Data.Array.Accelerate.AST.Operation (
   reindexIdxSet,
   weakenReindex,
   arrayDescriptorsIdxSet,
-  argVars, argsVars, argsInputs, argsOutputs, AccessGroundR(..),
+  argVars, argsVars, AccessGroundR(..),
+  argsInputs, argsNonFusibleInputs, argsOutputs, argsNonFusibleOutputs,
 
   GroundRWithUniqueness(..), groundsRWithUniquenesses, lhsWithUniquesses,
 
@@ -652,11 +653,26 @@ argsInputs = mapMaybe input . argsVars
     input (Exists (Var (AccessGroundRbuffer Out _) _)) = Nothing
     input (Exists (Var _ idx)) = Just $ Exists idx
 
+argsNonFusibleInputs :: Args env t -> [Exists (Idx env)]
+argsNonFusibleInputs = mapMaybe input . argsVars
+  where
+    input :: Exists (Var AccessGroundR env) -> Maybe (Exists (Idx env))
+    input (Exists (Var (AccessGroundRbuffer Mut _) idx)) = Just $ Exists idx
+    input (Exists (Var (AccessGroundRscalar _) idx)) = Just $ Exists idx
+    input _ = Nothing
+
 argsOutputs :: Args env t -> [Exists (Idx env)]
 argsOutputs = mapMaybe output . argsVars
   where
     output :: Exists (Var AccessGroundR env) -> Maybe (Exists (Idx env))
     output (Exists (Var (AccessGroundRbuffer Out _) idx)) = Just $ Exists idx
+    output (Exists (Var (AccessGroundRbuffer Mut _) idx)) = Just $ Exists idx
+    output _ = Nothing
+
+argsNonFusibleOutputs :: Args env t -> [Exists (Idx env)]
+argsNonFusibleOutputs = mapMaybe output . argsVars
+  where
+    output :: Exists (Var AccessGroundR env) -> Maybe (Exists (Idx env))
     output (Exists (Var (AccessGroundRbuffer Mut _) idx)) = Just $ Exists idx
     output _ = Nothing
 

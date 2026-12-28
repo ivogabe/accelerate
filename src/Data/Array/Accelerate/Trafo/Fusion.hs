@@ -171,7 +171,40 @@ convert env = \case
   -- Exec nodes are only handled as binding of an Alet
   acc@Exec{} -> convert env $ Alet (LeftHandSideWildcard TupRunit) TupRunit acc $ Return TupRunit
   -- Exec node in let binding
-  Alet (LeftHandSideWildcard TupRunit) _ (Exec (ExecOp fusible op) args) next -> undefined
+  Alet (LeftHandSideWildcard TupRunit) _ (Exec (ExecOp fusible op) args) next -> do
+    t <- freshTime
+    let readSet = IdxSet.fromList $ argsInputs args
+    let writeSet = IdxSet.fromList $ argsOutputs args
+    (env', nonFusibleReads, nonFusibleWrites) <- case fusible of
+      FusibleR -> do
+        ((), env') <- runFusionOpM env t $ fusionOp op args
+        return
+          ( env'
+          , IdxSet.fromList $ argsNonFusibleInputs args
+          , IdxSet.fromList $ argsNonFusibleOutputs args
+          )
+      NonFusibleR ->
+        return (env, readSet, writeSet)
+    blockInputs env' t nonFusibleReads nonFusibleWrites
+    let env'' = blockEffects env' t nonFusibleReads nonFusibleWrites
+    next' <- convertBlock env'' next
+
+    -- Read set: variables read by op (but not overwritten by next), or read by next
+    let fullReadSet = (readSet IdxSet.\\ writes1 next') `IdxSet.union` reads1 next'
+    -- Write set: variables written to by op or next
+    let fullWriteSet = writeSet `IdxSet.union` writes1 next'
+
+    return $ Phase1 fullReadSet fullWriteSet $
+      \solution -> Phase2AsBlock $ Phase2Block $
+        let
+          Phase2Block next'' = phase2 next' solution
+        in
+          AccBlockExec
+            (solutionLookup t solution)
+            fusible
+            op
+            args
+            next''
   -- Let binding, not of an Exec node
   Alet lhs us bnd body -> do
     -- Handle binding
