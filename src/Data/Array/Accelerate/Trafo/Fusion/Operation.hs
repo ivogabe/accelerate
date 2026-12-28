@@ -69,28 +69,47 @@ inputFusible dir (ArgArray _ _ _ bs) = do
     f :: Info t -> FusionM (Info t)
     f (Info mt' readers fusion inplace) = do
       -- Vertical or diagonal fusion: check if the producer was fusible
-      case (mt', fusion) of
+      isVerticalFused <- case (mt', fusion) of
         (Just t', InfoFusible dir' _) -> do
           -- Decision variable whether this is vertically (or diagonally) fused
           isFused <- fresh CTypeBool
           constraint $ CTimeBeforeOrEq (CBoolOperand False isFused) t' t
           constraint $ CEqIf (CBoolOperand False isFused) dir dir'
-          constraint $ CCountIf isFused CCost (-costRead)
+          return $ Just isFused
         (Just t', _) -> do
           constraint $ CTimeBefore t' t
-        _ -> return ()
+          return Nothing
+        _ -> return Nothing
       -- Horizontal fusion: for each other reader, check if it is at the same
       -- time (cluster) and in same direction
-      isHorizontals <- forM readers $ \(readerT, readerDirM) -> case readerDirM of
-        Nothing -> return Nothing
-        Just readerDir -> do
-          h <- fresh CTypeBool
-          constraint $ CEqIf (CBoolOperand False h) t readerT
-          constraint $ CEqIf (CBoolOperand False h) dir readerDir
-          return $ Just h
-      isHorizontalFused <- fresh CTypeBool
-      constraint $ isHorizontalFused `impliesAny` catMaybes isHorizontals
-      constraint $ CCountIf isHorizontalFused CCost (-costRead)
+      isHorizontalFused <- case readers of
+        [] -> return Nothing
+        _ -> do
+          isHorizontals <- forM readers $ \(readerT, readerDirM) -> case readerDirM of
+            Nothing -> return Nothing
+            Just readerDir -> do
+              h <- fresh CTypeBool
+              constraint $ CEqIf (CBoolOperand False h) t readerT
+              constraint $ CEqIf (CBoolOperand False h) dir readerDir
+              return $ Just h
+          isFused <- fresh CTypeBool
+          -- Horizontal fusion only counts when not vertically fused
+          constraint $ isFused `impliesAny` catMaybes isHorizontals
+          return $ Just isFused
+      -- Cost: reduce cost with costRead if this input was horizontally fused
+      -- *xor* vertically fused.
+      case (isVerticalFused, isHorizontalFused) of
+        (Nothing, Nothing) -> return ()
+        (Just isVer, Nothing) ->
+          constraint $ CCountIf isVer CCost (-costRead)
+        (Nothing, Just isHor) ->
+          constraint $ CCountIf isHor CCost (-costRead)
+        (Just isVer, Just isHor) -> do
+          -- If both horizontal and vertical fusion are possible, we should
+          -- perform the cost reduction only once.
+          isVerOrHor <- fresh CTypeBool
+          constraint $ impliesAny isVerOrHor [isVer, isHor]
+          constraint $ CCountIf isVerOrHor CCost (-costRead)
       return $ Info mt' ((t, Just dir) : readers) fusion inplace
   env' <- liftFusionM $ IdxSet.envMapMEach f env (IdxSet.fromVars bs)
   FusionOpM $ put env'
