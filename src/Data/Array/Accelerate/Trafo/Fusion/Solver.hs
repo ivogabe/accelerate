@@ -12,14 +12,19 @@
 --
 
 module Data.Array.Accelerate.Trafo.Fusion.Solver
-  (solve, Cost, CounterValues, SolveResult(..)) where
+  (solve, simplify, Cost, CounterValues, SolveResult(..)) where
 
 import Data.Array.Accelerate.Trafo.Fusion.Constraint
 import Data.Array.Accelerate.Trafo.Fusion.Substitution
 
+-- Passes
+import Data.Array.Accelerate.Trafo.Fusion.Solver.Dedup
+import Data.Array.Accelerate.Trafo.Fusion.Solver.DefaultBinary
+
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.Maybe
+import Data.Monoid
 
 type Cost = Int
 type CounterValues = Map CCounter Int
@@ -42,7 +47,20 @@ solve constraints = do
     -- can unify later on.
 
 simplify :: Constraints -> Maybe Constraints
-simplify = Just -- TODO: Add simplification passes.
+simplify = go passes (Any False)
+  where
+    -- TODO: Add more simplification passes
+    passes = [simplifyDedup, simplifyDefaultBinary]
+    go :: [Constraints -> Maybe (Any, Constraints)] -> Any -> Constraints -> Maybe Constraints
+    -- We ran all passes, and didn't make any changes
+    go [] (Any False) css = Just css
+    -- We ran all passes, and did make a change.
+    -- Run simplify again, until we reach a fixed point.
+    go [] (Any True) css = simplify css
+    go (p:ps) !anyChange !css = case p css of
+      Nothing -> Nothing
+      Just (anyChange', css') ->
+        go ps (anyChange <> anyChange') css'
 
 branch :: Constraints -> [Constraints]
 branch = error "TODO: Implement branching"

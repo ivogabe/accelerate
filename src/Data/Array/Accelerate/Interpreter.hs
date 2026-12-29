@@ -64,6 +64,7 @@ import Data.Array.Accelerate.Representation.Type
 import Data.Array.Accelerate.Representation.Vec
 import Data.Array.Accelerate.Smart (Acc)
 import Data.Array.Accelerate.Sugar.Array (Arrays)
+import Data.Array.Accelerate.Trafo.Fusion
 import Data.Array.Accelerate.Trafo.Operation.Bounds
 import Data.Array.Accelerate.Trafo.Partitioning.ILP.Graph (LabelledArgOp(..))
 import Data.Array.Accelerate.Trafo.Partitioning.ILP.Labels (LabelledArg(..))
@@ -210,6 +211,9 @@ instance IsKernel InterpretKernel where
 
 instance PrettyKernel InterpretKernel where
   prettyKernel = PrettyKernelBody False $ \env (InterpretKernel op args) -> prettyExecute env (ExecOp NonFusibleR op) args
+
+instance FusionOp InterpretOp where
+  fusionOp = \case {}
 
 instance MakesILP InterpretOp where
   type BackendArg InterpretOp = ()

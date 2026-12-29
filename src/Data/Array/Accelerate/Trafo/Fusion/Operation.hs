@@ -73,7 +73,7 @@ inputFusible dir (ArgArray _ _ _ bs) = do
         (Just t', InfoFusible dir' _) -> do
           -- Decision variable whether this is vertically (or diagonally) fused
           isFused <- fresh CTypeBool
-          constraint $ CTimeBeforeOrEq (CBoolOperand False isFused) t' t
+          constraint $ CTimeBeforeOrEq isFused t' t
           constraint $ CEqIf (CBoolOperand False isFused) dir dir'
           return $ Just isFused
         (Just t', _) -> do
@@ -140,7 +140,7 @@ outputFusible dir (ArgArray _ _ _ bs) = do
     f (Info _ readers _ inplace) = do
       forM_ readers $ \(r, _) -> constraint $ CTimeBefore r t
       isManifest <- fresh CTypeBool
-      constraint $ CManifestIf (CBoolOperand False isManifest) dir
+      constraint $ CManifestIf isManifest dir
       constraint $ CCountIf isManifest CCost costManifest
       return $ Info (Just t) [] (InfoFusible dir isManifest) inplace
   env <- FusionOpM get

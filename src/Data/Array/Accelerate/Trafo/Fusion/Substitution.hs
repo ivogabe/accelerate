@@ -124,6 +124,9 @@ cSubstitutionAppend first second = CSubstitution
 data CSubstitute where
   CSubstitute :: CVar t -> CValue t -> CSubstitute
 
+instance Show CSubstitute where
+  show (CSubstitute x y) = show x ++ " = " ++ showCValue (cVarType x) y
+
 cLookup :: CVar t -> CSubstitution -> CValue t
 cLookup var@(CVar tp idx) k = case tp of
   CTypeBool -> fromMaybe (CValueVar var) $ IntMap.lookup idx $ cSubstBool k
@@ -244,15 +247,15 @@ instance SubstConstraint CTimeBefore where
       t2' = cLookupTime t2 k
 
 instance SubstConstraint CTimeBeforeOrEq where
-  substituteConstraint k (CTimeBeforeOrEq b t1 t2) = case cLookupBool b k of
+  substituteConstraint k (CTimeBeforeOrEq b t1 t2) = case cLookup b k of
     -- If b is True, assert t1 == t2
-    Right True -> constraintUpdateEq CTypeTime (cLookup t1 k) (cLookup t2 k)
+    CValueConst True -> constraintUpdateEq CTypeTime (cLookup t1 k) (cLookup t2 k)
     -- If b is False, convert to CTimeBefore
-    Right False -> substituteConstraint k (CTimeBefore t1 t2)
+    CValueConst False -> substituteConstraint k (CTimeBefore t1 t2)
     -- Otherwise
-    Left b'
+    CValueVar b'
       -- If t1 and t2 are equal, set b to True
-      | t1' == t2' -> constraintUpdateBool b' True
+      | t1' == t2' -> ConstraintSimplified [] [CSubstitute b' $ CValueConst True]
       | otherwise -> constraintUpdateKeep $ CTimeBeforeOrEq b' t1' t2'
     where
       t1' = cLookupTime t1 k
@@ -306,20 +309,22 @@ instance SubstConstraint CManifest where
     CValueVar d' -> constraintUpdateKeep $ CManifest d'
 
 instance SubstConstraint CManifestIf where
-  substituteConstraint k (CManifestIf b d) = case cLookupBool b k of
-    Right True -> substituteConstraint k $ CManifest d
-    Right False -> constraintUpdateSatisfied
-    Left b' -> case cLookup d k of
+  substituteConstraint k (CManifestIf b d) = case cLookup b k of
+    CValueConst True -> substituteConstraint k $ CManifest d
+    CValueConst False -> constraintUpdateSatisfied
+    CValueVar b' -> case cLookup d k of
       CValueConst c
         | dirIsManifest c -> constraintUpdateSatisfied
-        | otherwise -> constraintUpdateBool b' False
+        | otherwise -> ConstraintSimplified [] [CSubstitute b' $ CValueConst False]
       CValueVar d' -> constraintUpdateKeep $ CManifestIf b' d'
 
 instance SubstConstraint CCount where
+  substituteConstraint _ (CCount _ 0) = constraintUpdateSatisfied
   substituteConstraint k (CCount counter n) =
     constraintUpdateKeep $ CCount (substituteCounter k counter) n
 
 instance SubstConstraint CCountIf where
+  substituteConstraint _ (CCountIf _ _ 0) = constraintUpdateSatisfied
   substituteConstraint k (CCountIf b counter n) = case cLookup b k of
     CValueConst True -> substituteConstraint k $ CCount counter n
     CValueConst False -> constraintUpdateSatisfied

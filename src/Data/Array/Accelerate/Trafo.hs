@@ -38,7 +38,7 @@ import qualified Data.Array.Accelerate.AST                as AST
 import Data.Array.Accelerate.AST.Kernel
 import Data.Array.Accelerate.AST.Schedule
 import qualified Data.Array.Accelerate.AST.Partitioned    as Partitioned
--- import qualified Data.Array.Accelerate.Trafo.Fusion       as Fusion
+import qualified Data.Array.Accelerate.Trafo.Fusion       as Fusion
 import qualified Data.Array.Accelerate.Trafo.LetSplit     as LetSplit
 import qualified Data.Array.Accelerate.Trafo.Exp.Simplify as Rewrite
 import qualified Data.Array.Accelerate.Trafo.Sharing      as Sharing
@@ -53,10 +53,8 @@ import System.IO.Unsafe (unsafePerformIO)
 #endif
 
 import Control.DeepSeq
-import qualified Data.Array.Accelerate.Trafo.Partitioning.ILP.Graph as Partitioning
 import Data.Array.Accelerate.Representation.Ground (LoweredAfun)
 import Data.Array.Accelerate.Trafo.Lowering (LowerAcc, lowerAfun)
-import qualified Data.Array.Accelerate.Trafo.NewNewFusion as NewNewFusion
 import Prettyprinter                                      as Pretty
 import qualified Data.Array.Accelerate.Pretty             as Pretty
 import qualified Data.Array.Accelerate.Pretty.Operation   as Pretty
@@ -67,7 +65,6 @@ import Data.String (fromString)
 import Data.Char (toUpper)
 import Data.Array.Accelerate.Pretty.Print (configPlain, Val (Empty))
 
-import Data.Array.Accelerate.Trafo.Partitioning.ILP (defaultObjective)
 import Control.Monad.Trans.Writer (runWriter, Writer, writer)
 import Control.Monad ((>=>))
 import Data.Array.Accelerate.Trafo.Operation.Bounds
@@ -99,7 +96,7 @@ convertAfunWith
   -> sched kernel () (Scheduled sched (LoweredAfun (ArraysFunctionR f)))
 convertAfunWith config kernelCfg = fst . convertAfunFullOptions config kernelCfg (const ())
 
-type Trafo sched kernel = (LowerAcc (KernelOperation kernel), Operation.SimplifyOperation (KernelOperation kernel), Operation.SLVOperation (KernelOperation kernel), OperationBounds (KernelOperation kernel), Partitioning.MakesILP (KernelOperation kernel), Partitioned.SetOpIndices (KernelOperation kernel), Pretty.PrettyOperation (KernelOperation kernel), Pretty.PrettyKernel kernel, IsSchedule sched, IsKernel kernel, Pretty.PrettySchedule sched)
+type Trafo sched kernel = (LowerAcc (KernelOperation kernel), Operation.SimplifyOperation (KernelOperation kernel), Operation.SLVOperation (KernelOperation kernel), OperationBounds (KernelOperation kernel), Fusion.FusionOp (KernelOperation kernel), Partitioned.SetOpIndices (KernelOperation kernel), Pretty.PrettyOperation (KernelOperation kernel), Pretty.PrettyKernel kernel, IsSchedule sched, IsKernel kernel, Pretty.PrettySchedule sched)
 
 convertAfunFullOptions
   :: forall sched kernel f m.
@@ -115,14 +112,12 @@ convertAfunFullOptions config kernelCfg pprint f = runWriter $
   >=> phase'' "lowering"            (Operation.simplifyFun . Operation.simplifyFun . lowerAfun)      Pretty.prettyAfun
   >=> phase'' "operation-bounds"    (Operation.simplifyFun . boundsOptimizeAfun)                     Pretty.prettyAfun
   >=> phase'' "operation-live-vars" (Operation.simplifyFun . Operation.stronglyLiveVariablesFun)     Pretty.prettyAfun
-  >=> phase'' "array-fusion"        (Operation.simplifyFun . NewNewFusion.convertAfunWith config ft) Pretty.prettyAfun
+  >=> phase'' "array-fusion"        (Operation.simplifyFun . Fusion.convertAfun)                     Pretty.prettyAfun
   >=> phase'' "partition-live-vars" (Operation.simplifyFun . Operation.stronglyLiveVariablesFun)     Pretty.prettyAfun
   -- TODO: Should we do boundsOptimizeAfun again?
   >=> (\x -> let y = phase' "codegen" rnfSchedule (convertScheduleFun kernelCfg) x in writer (y, pprint $ vsep ["CODEGEN", Pretty.prettySchedule y]))
   ) f
   where
-    ft = defaultObjective
-
     phase'' :: NFData b => String -> (a -> b) -> (b -> Pretty.Adoc) -> a -> Writer m b
     phase'' name g pp a = let b = phase name g a in writer (b, pprint $ Pretty.vsep [fromString $ map toUpper name, pp b, mempty, mempty])
 

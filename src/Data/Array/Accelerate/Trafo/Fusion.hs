@@ -13,21 +13,25 @@
 module Data.Array.Accelerate.Trafo.Fusion (
 
   convertAfun,
+  module Data.Array.Accelerate.Trafo.Fusion.Operation,
 
 ) where
 
 import Data.Array.Accelerate.AST.Operation
 import Data.Array.Accelerate.AST.Partitioned
 import Data.Array.Accelerate.AST.LeftHandSide
+import Data.Array.Accelerate.AST.Idx
 import Data.Array.Accelerate.AST.Environment
 import Data.Array.Accelerate.AST.IdxSet (IdxSet)
 import qualified Data.Array.Accelerate.AST.IdxSet as IdxSet
 import Data.Array.Accelerate.Error
 import Data.Array.Accelerate.Representation.Type
+import Data.Array.Accelerate.Trafo.WeakenedEnvironment
 import Data.Array.Accelerate.Trafo.Exp.Substitution
 import Data.Array.Accelerate.Trafo.Operation.Substitution
 import Data.Array.Accelerate.Trafo.Fusion.Constraint
 import Data.Array.Accelerate.Trafo.Fusion.Environment
+import Data.Array.Accelerate.Trafo.Fusion.Solver
 import Data.Array.Accelerate.Trafo.Fusion.Substitution
 import Data.Array.Accelerate.Trafo.Fusion.Monad
 import Data.Array.Accelerate.Trafo.Fusion.Operation
@@ -35,9 +39,33 @@ import Data.Array.Accelerate.Trafo.Fusion.Operation
 import Control.Monad
 import Data.Kind
 import Data.Maybe
+import Data.String
 
-convertAfun :: OperationAfun op () f -> PartitionedAfun op () f
-convertAfun = undefined -- TODO
+convertAfun
+  :: forall op f.
+     FusionOp op
+  => OperationAfun op () f
+  -> PartitionedAfun op () f
+convertAfun = go Empty WEmpty
+  where
+    go :: AEnv env -> TEnv env env -> OperationAfun op env t -> PartitionedAfun op env t
+    go aenv tenv (Alam lhs f) =
+      Alam lhs $
+        go (pushA aenv lhs (TupRsingle Shared) Nothing) (pushT tenv lhs) f
+    go aenv tenv (Abody acc)
+      | (constraints, substitutes, p1) <- runFusionM $ convert aenv acc
+      , Just constraints' <- substituteConstraints substitutes constraints
+      , internalError $ fromString $ "Fusion constraints:\n" ++ show constraints ++ show substitutes ++ "\nAfter substitution:\n" ++ show constraints' ++ "\nAfter simplifier:\n" ++ show (simplify constraints')
+      , Just solution <- solve constraints'
+      , Phase2Single result <- asSingle $ phase2 p1 $ resultSubst solution
+      = Abody $ result tenv
+      | otherwise
+      = internalError "Fusion constraints could not be solved"
+
+    pushT :: TEnv env env -> GLeftHandSide t env env' -> TEnv env' env'
+    pushT tenv LeftHandSideWildcard{} = tenv
+    pushT tenv (LeftHandSideSingle _) = WPushB tenv (JustIdx ZeroIdx)
+    pushT tenv (LeftHandSidePair l1 l2) = pushT (pushT tenv l1) l2
 
 data Phase1 phase2 (op :: IsFusible -> Type -> Type) env t = Phase1
   { reads1 :: IdxSet env
@@ -86,7 +114,7 @@ blockEffects env tEnd readSet writeSet
   -- For all reads: add tEnd to readers set
   = IdxSet.envMapEach
     (\(Info mt readers fusion inplace) -> Info mt ((tEnd, Nothing) : readers) fusion inplace)
-    env
+    env'
     readSet
 
 convertSingle
@@ -213,7 +241,7 @@ convert env = \case
     -- Handle inputs, effects and output of binding
     blockInputs env tBnd (reads1 bnd') (writes1 bnd')
     let env' = blockEffects env tBnd (reads1 bnd') (writes1 bnd')
-    let env'' = pushA env' lhs us tBnd
+    let env'' = pushA env' lhs us (Just tBnd)
 
     -- Handle body
     body' <- convertBlock env'' body
@@ -268,9 +296,9 @@ convert env = \case
       return $ Phase1 readSet IdxSet.empty $ const $ Phase2AsSingle $ Phase2Single $
         \k -> weaken (asWeaken k) acc'
 
-pushA :: AEnv env -> GLeftHandSide t env env' -> Uniquenesses t -> CVar Time -> AEnv env'
+pushA :: AEnv env -> GLeftHandSide t env env' -> Uniquenesses t -> Maybe (CVar Time) -> AEnv env'
 pushA env LeftHandSideWildcard{} _ _ = env
-pushA env LeftHandSideSingle{} (TupRsingle _) t = env `Push` Info (Just t) [] InfoNonFusible InfoShared
+pushA env LeftHandSideSingle{} (TupRsingle _) t = env `Push` Info t [] InfoNonFusible InfoShared
   -- TODO: Check uniqueness, and choose between InfoShared and InfoUnique
 pushA _ LeftHandSideSingle{} _ _ = internalError "Tuple mismatch"
 pushA env (LeftHandSidePair l1 l2) (TupRpair u1 u2) t = pushA (pushA env l1 u1 t) l2 u2 t
@@ -294,6 +322,10 @@ data AccBlock op env t where
     -> (forall env0. TEnv env env0 -> PartitionedAcc op env0 bnd)
     -> AccBlock op env' t
     -> AccBlock op env  t
+
+  -- TODO: Add constructor for already-placed let-bindings?
+  -- 'transform' would then convert AccBlockLet to this new constructor,
+  -- when it handles the time of the AccBlockLet.
   
   AccBlockFence
     :: Time

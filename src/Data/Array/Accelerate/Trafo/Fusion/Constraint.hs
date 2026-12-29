@@ -24,15 +24,15 @@ module Data.Array.Accelerate.Trafo.Fusion.Constraint (
   -- Sets of constraints
   Constraints(..), cEmpty,
   -- Substitutions
-  CSubstitution(..), cSubstEmpty, CValue(..),
+  CSubstitution(..), cSubstEmpty, CValue(..), showCValue,
 ) where
 
 import Data.Array.Accelerate.AST.LeftHandSide (Exists(..))
+import Data.Array.Accelerate.Analysis.Match
 import Data.Array.Accelerate.Type
 import Data.List (intercalate)
 import Data.IntMap.Strict (IntMap)
 import qualified Data.IntMap.Strict as IntMap
-import Data.Typeable
 
 data CType t where
   CTypeBool  :: CType Bool
@@ -49,6 +49,18 @@ matchCType CTypeTime CTypeTime = Just Refl
 matchCType CTypeDir  CTypeDir  = Just Refl
 matchCType CTypeSize CTypeSize = Just Refl
 matchCType _         _         = Nothing
+
+compareCType :: CType t1 -> CType t2 -> Ordering
+compareCType CTypeBool CTypeBool = EQ
+compareCType CTypeBool _         = LT
+compareCType _         CTypeBool = GT
+compareCType CTypeTime CTypeTime = EQ
+compareCType CTypeTime _         = LT
+compareCType _         CTypeTime = GT
+compareCType CTypeDir  CTypeDir  = EQ
+compareCType CTypeDir  _         = LT
+compareCType _         CTypeDir  = GT
+compareCType CTypeSize CTypeSize = EQ
 
 instance Show (CType t) where
   show CTypeBool = "Bool"
@@ -69,6 +81,12 @@ cEq CTypeBool x y = x == y
 cEq CTypeTime x y = x == y
 cEq CTypeDir  x y = x == y
 cEq CTypeSize x y = x == y
+
+cCmp :: CType t -> t -> t -> Ordering
+cCmp CTypeBool x y = compare x y
+cCmp CTypeTime x y = compare x y
+cCmp CTypeDir  x y = compare x y
+cCmp CTypeSize x y = compare x y
 
 -- | The time at which a statement/operation needs to be executed
 -- Corresponds to 'Pi' values
@@ -134,6 +152,21 @@ instance Show CCounter where
   show CCost = "cost"
   show (CReusable t d sz (Exists tp)) = "reusable[" ++ show t ++ ", " ++ show d ++ ", " ++ show sz ++ ", " ++ show tp ++ "]"
 
+instance Eq CCounter where
+  CCost == CCost = True
+  CReusable t d s (Exists tp) == CReusable t' d' s' (Exists tp')
+    | t == t', d == d', s == s'
+    , Just Refl <- matchScalarType tp tp'
+    = True
+  _ == _ = False
+
+instance Ord CCounter where
+  CCost `compare` CReusable{} = LT
+  CReusable{} `compare` CCost = GT
+  CCost `compare` CCost = EQ
+  CReusable t d s (Exists tp) `compare` CReusable t' d' s' tp' =
+    compare t t' <> compare d d' <> compare s s' <> error "TODO: Compare tp and tp'"
+
 -- | A boolean operand: a variable, or a negated variable
 data CBoolOperand = CBoolOperand { cBoolNegated :: Bool, cBoolVar :: CVar Bool }
   deriving Eq
@@ -153,18 +186,21 @@ instance Show CBoolOperand where
 
 -- | 'COr [a, b, ..]' means 'a || b || ...'
 data COr = COr [CBoolOperand]
+  deriving (Eq, Ord)
 
 instance Show COr where
   show (COr operands) = intercalate " || " $ map show operands
 
 -- | 'CTimeBefore a b' means 'a < b'
 data CTimeBefore = CTimeBefore (CVar Time) (CVar Time)
+  deriving (Eq, Ord)
 
 instance Show CTimeBefore where
   show (CTimeBefore a b) = show a ++ " < " ++ show b
 
 -- | 'CTimeBeforeOrEq x a b' means 'if x then a == b else a < b'
-data CTimeBeforeOrEq = CTimeBeforeOrEq CBoolOperand (CVar Time) (CVar Time)
+data CTimeBeforeOrEq = CTimeBeforeOrEq (CVar Bool) (CVar Time) (CVar Time)
+  deriving Eq
 
 instance Show CTimeBeforeOrEq where
   show (CTimeBeforeOrEq x a b) = "if " ++ show x ++ " then " ++ show a ++ " == " ++ show b ++ " else " ++ show a ++ " < " ++ show b
@@ -176,9 +212,25 @@ data CEqIf where
 instance Show CEqIf where
   show (CEqIf x a b) = "if " ++ show x ++ " then " ++ show a ++ " == " ++ show b
 
+instance Eq CEqIf where
+  CEqIf x a b == CEqIf x' a' b'
+    | x == x'
+    , Just Refl <- matchCType (cVarType a) (cVarType a')
+    = a == a' && b == b'
+    | otherwise
+    = False
+
 -- | Variant of 'CEqIf' where the last argument is a constant
 data CEqConstIf where
   CEqConstIf :: CBoolOperand -> CVar t -> t -> CEqConstIf
+
+instance Eq CEqConstIf where
+  CEqConstIf x a b == CEqConstIf x' a' b'
+    | x == x'
+    , Just Refl <- matchCType (cVarType a) (cVarType a')
+    = a == a' && cEq (cVarType a) b b'
+    | otherwise
+    = False
 
 instance Show CEqConstIf where
   show (CEqConstIf x a b) = "if " ++ show x ++ " then " ++ show a ++ " == " ++ showConst (cVarType a) b
@@ -186,24 +238,28 @@ instance Show CEqConstIf where
 -- | 'CManifest d' means 'd < 0'. The order must be manifest, either
 -- DirLeftToRight or DirRightToLeft.
 data CManifest = CManifest (CVar Dir)
+  deriving (Eq, Ord)
 
 instance Show CManifest where
   show (CManifest d) = show d ++ " < 0"
 
 -- 'CManifest x d' means 'if x then 'd < 0'.
-data CManifestIf = CManifestIf CBoolOperand (CVar Dir)
+data CManifestIf = CManifestIf (CVar Bool) (CVar Dir)
+  deriving (Eq, Ord)
 
 instance Show CManifestIf where
   show (CManifestIf x d) = "if " ++ show x ++ " then " ++ show d ++ " < 0"
 
 -- | 'CCount c n' means 'c += n'.
 data CCount = CCount CCounter Int
+  deriving (Eq, Ord {- default: sort on counter name first -})
 
 instance Show CCount where
   show (CCount c n) = show c ++ " += " ++ show n
 
 -- | 'CCount x c n' means 'if x then c += n'.
 data CCountIf = CCountIf (CVar Bool) CCounter Int
+  deriving (Eq, Ord)
 
 instance Show CCountIf where
   show (CCountIf x c n) = "if " ++ show x ++ " then " ++ show c ++ " += " ++ show n
@@ -239,6 +295,10 @@ instance Show t => Show (CValue t) where
   show (CValueVar v) = show v
   show (CValueConst c) = show c
 
+showCValue :: CType t -> CValue t -> String
+showCValue _ (CValueVar v) = show v
+showCValue tp (CValueConst c) = showConst tp c
+
 -- Set of constraints
 -- ------------------
 
@@ -267,7 +327,7 @@ instance Show Constraints where
       . go cs0 . go cs1 . go cs2 . go cs3 . go cs4 . go cs5 . go cs6 . go cs7 . go cs8
     where
       go :: Show c => [c] -> ShowS
-      go = foldr (\c accum -> shows c . accum) id
+      go = foldr (\c accum -> shows c . showString "\n" . accum) id
 
 cEmpty :: Constraints
 cEmpty = Constraints cSubstEmpty [] [] [] [] [] [] [] [] []
@@ -302,3 +362,28 @@ instance Constraint CCount where
 
 instance Constraint CCountIf where
   addConstraint c cs = cs{ cCountIf = c : cCountIf cs }
+
+-- Ord instances. Order in which fields are compared is chosen to work for the
+-- simplifications in .Solver.Dedup
+
+instance Ord CTimeBeforeOrEq where
+  -- Place 'CTimeBeforeOrEq x a b' next to 'CTimeBeforeOrEq y a b',
+  -- and sort 'CTimeBeforeOrEq ? a b' similar to 'CTimeBefore a b'.
+  CTimeBeforeOrEq x a b `compare` CTimeBeforeOrEq x' a' b' =
+    compare a a' <> compare b b' <> compare x x'
+
+instance Ord CEqIf where
+  -- Since this is 'if', not 'if and only if', we cannot derive much from
+  -- similar CEqIf constraints.
+  CEqIf x a b `compare` CEqIf x' a' b'
+    | Just Refl <- matchCType (cVarType a) (cVarType a') =
+      compare a a' <> compare b b' <> compare x x'
+    | otherwise =
+      compareCType (cVarType a) (cVarType a')
+
+instance Ord CEqConstIf where
+  CEqConstIf x a b `compare` CEqConstIf x' a' b'
+    | Just Refl <- matchCType (cVarType a) (cVarType a') =
+      compare a a' <> cCmp (cVarType a) b b' <> compare x x'
+    | otherwise =
+      compareCType (cVarType a) (cVarType a')
