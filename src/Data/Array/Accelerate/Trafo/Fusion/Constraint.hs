@@ -35,9 +35,9 @@ import Data.IntMap.Strict (IntMap)
 import qualified Data.IntMap.Strict as IntMap
 
 data CType t where
+  CTypeDir   :: CType Dir
   CTypeBool  :: CType Bool
   CTypeTime  :: CType Time
-  CTypeDir   :: CType Dir
   CTypeSize  :: CType Size
 
 instance Eq (CType t) where
@@ -51,15 +51,17 @@ matchCType CTypeSize CTypeSize = Just Refl
 matchCType _         _         = Nothing
 
 compareCType :: CType t1 -> CType t2 -> Ordering
+-- Dir is placed in the beginning of the ordering, to simplify the definition
+-- of matchManifestEq in .Solver.Dedup
+compareCType CTypeDir  CTypeDir  = EQ
+compareCType CTypeDir  _         = LT
+compareCType _         CTypeDir  = GT
 compareCType CTypeBool CTypeBool = EQ
 compareCType CTypeBool _         = LT
 compareCType _         CTypeBool = GT
 compareCType CTypeTime CTypeTime = EQ
 compareCType CTypeTime _         = LT
 compareCType _         CTypeTime = GT
-compareCType CTypeDir  CTypeDir  = EQ
-compareCType CTypeDir  _         = LT
-compareCType _         CTypeDir  = GT
 compareCType CTypeSize CTypeSize = EQ
 
 instance Show (CType t) where
@@ -95,12 +97,17 @@ newtype Time = Time Int
 
 -- | The direction in which an array is traversed (read or produced)
 newtype Dir = Dir Int
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord)
 
 pattern DirLeftToRight :: Dir
 pattern DirLeftToRight = Dir (-2)
 pattern DirRightToLeft :: Dir
 pattern DirRightToLeft = Dir (-1)
+
+instance Show Dir where
+  show DirLeftToRight = "LeftToRight"
+  show DirRightToLeft = "RightToLeft"
+  show (Dir d) = show d
 
 dirIsManifest :: Dir -> Bool
 dirIsManifest (Dir d) = d < 0

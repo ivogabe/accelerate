@@ -25,10 +25,12 @@ simplifyDedup css
   | css' <- sortDedup css
   , subst1 <- aliasesFromBeforeOrEq (cTimeBeforeOrEq css')
   , subst2 <- matchBeforeOrEq (cTimeBeforeOrEq css') (cTimeBefore css')
-  , css'' <- css'{ cManifestIf = matchManifest (cManifestIf css') (cManifest css') }
+  , subst3 <- matchManifestEq (cEqConstIf css') (cManifest css')
+  , subst <- subst1 ++ subst2 ++ subst3
+  , css'' <- css'{ cManifestIf = matchManifestIf (cManifestIf css') (cManifest css') }
   -- Track whether this pass made a change:
-  = (Any (not $ null subst1 && null subst2), ) <$>
-    substituteConstraints (subst1 ++ subst2) css''
+  = (Any (not $ null subst) <> Any (cManifestIf css' /= cManifestIf css''), ) <$>
+    substituteConstraints subst css''
 
 -- | Sorts the lists of constraints, and deduplicates the constraints.
 -- For most constraints, this means that equal constrains are deduplicated.
@@ -118,14 +120,14 @@ matchBeforeOrEq (c0:cs0) (d0:ds0) = merge c0 cs0 d0 ds0
         c' = CTimeBefore a b
 matchBeforeOrEq _ _ = [] -- At least one of the inputs is empty
 
--- | When a 'CTimeBeforeOrEq x a b' with 'CTimeBefore a b',
+-- | When a 'CTimeBeforeOrEq x a b' matches with a 'CTimeBefore a b',
 -- removes the CTimeBeforeOrEq constraint.
 -- The input lists should be sorted.
-matchManifest
+matchManifestIf
   :: [CManifestIf]
   -> [CManifest]
   -> [CManifestIf]
-matchManifest (c0:cs0) (d0:ds0) = merge c0 cs0 d0 ds0
+matchManifestIf (c0:cs0) (d0:ds0) = merge c0 cs0 d0 ds0
   where
     merge :: CManifestIf -> [CManifestIf] -> CManifest -> [CManifest] -> [CManifestIf]
     merge c@(CManifestIf _ dir) cs d ds = case compare c' d of
@@ -145,4 +147,37 @@ matchManifest (c0:cs0) (d0:ds0) = merge c0 cs0 d0 ds0
         | otherwise -> []
       where
         c' = CManifest dir
-matchManifest _ _ = [] -- At least one of the inputs is empty
+matchManifestIf _ _ = [] -- At least one of the inputs is empty
+
+-- | When we find a constraint 'CEqConstIf x dir val' and 'CManifest dir',
+-- and val >= 0, then we set x = False.
+matchManifestEq
+  :: [CEqConstIf]
+  -> [CManifest]
+  -> [CSubstitute]
+matchManifestEq (c0:cs0) (d0:ds0) = merge c0 cs0 d0 ds0
+  where
+    merge :: CEqConstIf -> [CEqConstIf] -> CManifest -> [CManifest] -> [CSubstitute]
+    merge c@(CEqConstIf x dir val) cs d@(CManifest dir') ds = case cVarType dir of
+      CTypeDir -> case compare dir dir' of
+        -- When equal, and val >= 0, then set x to False and recurse without c.
+        EQ
+          | not $ dirIsManifest val ->
+            CSubstitute (cBoolVar x) (CValueConst $ cBoolNegated x) : merge' cs d ds
+          | otherwise ->
+            merge' cs d ds
+        -- When c is smaller, recurse without c
+        LT -> merge' cs d ds
+        -- When d is smaller, recurse without d
+        GT
+          | e:es <- ds -> merge c cs e es
+          | otherwise -> []
+      _ ->
+        -- CEqConstIf is first ordered on the type of the second field, so
+        -- CTypeDir is in the front of the list. As soon as we see another type
+        -- we can exit.
+        []
+    merge' :: [CEqConstIf] -> CManifest -> [CManifest] -> [CSubstitute]
+    merge' (c:cs) d ds = merge c cs d ds
+    merge' [] _ _ = []
+matchManifestEq _ _ = [] -- At least one of the inputs is empty

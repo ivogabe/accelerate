@@ -30,11 +30,18 @@ import Data.Monoid
 --
 -- Otherwise, we can use the occurrence counts to choose a variable to branch
 -- on.
+--
+-- For direction variables, we also handle CEqIf constraints that make two
+-- direction variables equal, by only performing defaulting if the same default
+-- value if it works for both of these variables. This is handled by directly
+-- aliasing these variables in the analysis.
 
 simplifyDefaultBinary :: Constraints -> Maybe (Any, Constraints)
 simplifyDefaultBinary css
-  | OccurrencesMap m <- occurrences css
-  , subst <- mapMaybe f $ IntMap.toList m
+  | m@(OccurrencesMap m1 m2) <- occurrences css
+  , subst1 <- mapMaybe f $ IntMap.toList m1
+  , (_, subst2) <- IntMap.foldrWithKey' g (m, []) m2
+  , subst <- subst1 ++ subst2
   -- Track whether this pass made a change:
   = (Any (not $ null subst), ) <$>
     substituteConstraints subst css
@@ -47,6 +54,20 @@ simplifyDefaultBinary css
       | occTrue  occ == 0 = Just $ CSubstitute (CVar CTypeBool idx) (CValueConst True)
       -- Otherwise, we cannot set this variable
       | otherwise = Nothing
+    
+    g :: Int -> Either (CVar Dir) DirOccurrences -> (OccurrencesMap, [CSubstitute]) -> (OccurrencesMap, [CSubstitute])
+    g idx value (m, accum)
+      | (m', _, occ) <- case value of
+        Left alias -> lookupDir alias m
+        Right occ -> (m, CVar CTypeDir idx, occ)
+      , accum' <-
+        if occLeftToRight occ == False then
+          CSubstitute (CVar CTypeDir idx) (CValueConst DirLeftToRight) : accum
+        else if occRightToLeft occ == False then
+          CSubstitute (CVar CTypeDir idx) (CValueConst DirRightToLeft) : accum
+        else
+          accum
+      = (m', accum')
 
 occurrences :: Constraints -> OccurrencesMap
 occurrences (Constraints _ cs0 cs1 cs2 cs3 cs4 cs5 cs6 cs7 cs8) =
@@ -54,12 +75,12 @@ occurrences (Constraints _ cs0 cs1 cs2 cs3 cs4 cs5 cs6 cs7 cs8) =
   where
     go :: forall c. CountConstraint c => [c] -> OccurrencesMap -> OccurrencesMap
     go cs m
-      | hasBools @c = foldl' (flip countConstraint) m cs
+      | mustTraverse @c = foldl' (flip countConstraint) m cs
       | otherwise = m
 
-    empty = OccurrencesMap IntMap.empty
+    empty = OccurrencesMap IntMap.empty IntMap.empty
 
-newtype OccurrencesMap = OccurrencesMap (IntMap Occurrences)
+data OccurrencesMap = OccurrencesMap !(IntMap Occurrences) !(IntMap (Either (CVar Dir) DirOccurrences))
 
 data Occurrences = Occurrences {
   -- | Number of constraints that are NOT directly satisfied by setting this
@@ -70,21 +91,71 @@ data Occurrences = Occurrences {
   occTrue :: {-# UNPACK #-} !Int
 }
 
+data DirOccurrences = DirOccurrences {
+  -- | Whether this variable occurs in a constraint that is NOT directly
+  -- satisfied by setting this variable to DirLeftToRight
+  occLeftToRight :: !Bool,
+  -- | Whether this variable occurs in a constraint that is NOT directly
+  -- satisfied by setting this variable to DirRightToLeft
+  occRightToLeft :: !Bool
+} deriving Eq
+
 instance Semigroup Occurrences where
-  Occurrences f t <> Occurrences f' t' = Occurrences (f + f') (t + t')
+  Occurrences f t <> Occurrences f' t' =
+    Occurrences (f + f') (t + t')
+
+instance Semigroup DirOccurrences where
+  DirOccurrences lr rl <> DirOccurrences lr' rl' =
+    DirOccurrences (lr || lr') (rl || rl')
 
 add :: CVar Bool -> Occurrences -> OccurrencesMap -> OccurrencesMap
-add var occ (OccurrencesMap m) =
-  OccurrencesMap $ IntMap.insertWith (<>) (cVarIdx var) occ m
+add var occ (OccurrencesMap m1 m2) =
+  OccurrencesMap (IntMap.insertWith (<>) (cVarIdx var) occ m1) m2
 
 add' :: CBoolOperand -> Occurrences -> OccurrencesMap -> OccurrencesMap
 add' (CBoolOperand negated var) (Occurrences f t)
-  | negated   = add var (Occurrences f t)
-  | otherwise = add var (Occurrences t f) -- flip
+  | negated   = add var (Occurrences t f) -- flip
+  | otherwise = add var (Occurrences f t)
+
+addDir :: CVar Dir -> DirOccurrences -> OccurrencesMap -> OccurrencesMap
+addDir var occ m
+  | (m'@(OccurrencesMap m1 m2), alias, occ') <- lookupDir var m
+  , newOcc <- occ <> occ'
+  = if occ' == newOcc then
+      -- No update needed
+      m'
+    else
+      OccurrencesMap m1 $ IntMap.insert (cVarIdx alias) (Right newOcc) m2
+
+aliasDir :: CVar Dir -> CVar Dir -> OccurrencesMap -> OccurrencesMap
+aliasDir dir1 dir2 m
+  | (m',  alias1, occ1) <- lookupDir dir1 m
+  , (m'', alias2, occ2) <- lookupDir dir2 m'
+  = if alias1 == alias2 then
+      m'' -- No update needed
+    else
+      let
+        OccurrencesMap m1 m2 = m''
+      in
+        OccurrencesMap m1
+          $ IntMap.insert (cVarIdx alias2) (Right $ occ1 <> occ2)
+          $ IntMap.insert (cVarIdx alias1) (Left alias2) m2
+
+lookupDir :: CVar Dir -> OccurrencesMap -> (OccurrencesMap, CVar Dir, DirOccurrences)
+lookupDir var m@(OccurrencesMap _ m2) = case IntMap.lookup (cVarIdx var) m2 of
+  Nothing -> (m, var, DirOccurrences False False)
+  Just (Left alias)
+    | (OccurrencesMap m1 m2', alias', occ) <- lookupDir alias m
+    -- Like union-find, update entry of var when we found another alias
+    , m2'' <- if alias == alias' then m2' else IntMap.insert (cVarIdx var) (Left alias') m2'
+    -> (OccurrencesMap m1 m2'', alias', occ)
+  Just (Right occ) -> (m, var, occ)
 
 class Constraint c => CountConstraint c where
-  hasBools :: Bool
-  hasBools = True
+  -- | Whether this type of constraints must be traversed, to perform counting.
+  -- False when constraints do not contribute to the occurrence counts.
+  mustTraverse :: Bool
+  mustTraverse = True
   countConstraint :: c -> OccurrencesMap -> OccurrencesMap
 
 instance CountConstraint COr where
@@ -93,36 +164,41 @@ instance CountConstraint COr where
       f m' operand = add' operand (Occurrences 1 0) m'
 
 instance CountConstraint CTimeBefore where
-  hasBools = False
+  mustTraverse = False
   countConstraint _ m = m
 
 instance CountConstraint CTimeBeforeOrEq where
   countConstraint (CTimeBeforeOrEq x _ _) = add x (Occurrences 1 1)
 
 instance CountConstraint CEqIf where
-  countConstraint (CEqIf x a b) = case cVarType a of
-    CTypeBool ->
-      add' x (Occurrences 0 1)
-      . add a (Occurrences 1 1)
-      . add b (Occurrences 1 1)
-    _ -> add' x (Occurrences 0 1)
+  countConstraint (CEqIf x a b) = add' x (Occurrences 0 1) .
+    (case cVarType a of
+      CTypeBool ->
+        add a (Occurrences 1 1)
+        . add b (Occurrences 1 1)
+      CTypeDir -> aliasDir a b
+      _ -> id)
 
 instance CountConstraint CEqConstIf where
-  countConstraint (CEqConstIf x a _) = case cVarType a of
-    CTypeBool ->
-      add' x (Occurrences 0 1)
-      . add a (Occurrences 1 1)
-    _ -> add' x (Occurrences 0 1)
+  countConstraint (CEqConstIf x a value) = add' x (Occurrences 0 1) .
+    (case cVarType a of
+      CTypeBool ->
+        add a (Occurrences 1 1)
+      CTypeDir -> case value of
+        DirLeftToRight -> addDir a $ DirOccurrences False True
+        DirRightToLeft -> addDir a $ DirOccurrences True False
+        _              -> addDir a $ DirOccurrences True True
+      _ -> id)
 
 instance CountConstraint CManifest where
-  hasBools = False
+  mustTraverse = False
   countConstraint _ m = m
 
 instance CountConstraint CManifestIf where
   countConstraint (CManifestIf x _) = add x (Occurrences 0 1)
 
 instance CountConstraint CCount where
-  hasBools = False
+  mustTraverse = False
   countConstraint _ m = m
 
 instance CountConstraint CCountIf where
