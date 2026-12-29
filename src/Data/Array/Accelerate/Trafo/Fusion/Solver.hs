@@ -14,6 +14,8 @@
 module Data.Array.Accelerate.Trafo.Fusion.Solver
   (solve, simplify, Cost, CounterValues, SolveResult(..)) where
 
+import Data.Array.Accelerate.Error
+
 import Data.Array.Accelerate.Trafo.Fusion.Constraint
 import Data.Array.Accelerate.Trafo.Fusion.Substitution
 
@@ -63,7 +65,12 @@ simplify = go passes (Any False)
         go ps (anyChange <> anyChange') css'
 
 branch :: Constraints -> [Constraints]
-branch = error "TODO: Implement branching"
+branch css = case suggestBranchVar css of
+  Nothing -> internalError "Cannot branch further on this instance in the constraint solver of fusion"
+  Just var -> catMaybes
+    [ substituteConstraints [CSubstitute var $ CValueConst True ] css
+    , substituteConstraints [CSubstitute var $ CValueConst False] css
+    ]
 
 best :: [SolveResult] -> Maybe SolveResult
 best [] = Nothing

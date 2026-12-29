@@ -14,14 +14,16 @@
 -- form 'if x then ..', then x will be set to False.
 --
 
-module Data.Array.Accelerate.Trafo.Fusion.Solver.DefaultBinary ( simplifyDefaultBinary ) where
+module Data.Array.Accelerate.Trafo.Fusion.Solver.DefaultBinary ( simplifyDefaultBinary, suggestBranchVar ) where
 
 import Data.Array.Accelerate.Trafo.Fusion.Constraint
 import Data.Array.Accelerate.Trafo.Fusion.Substitution
 
 import Data.Maybe
+import Data.List (maximumBy)
 import Data.IntMap (IntMap)
 import qualified Data.IntMap as IntMap
+import Data.Function
 import Data.Monoid
 
 -- Count true and false occurrences of boolean variables,
@@ -68,6 +70,20 @@ simplifyDefaultBinary css
         else
           accum
       = (m', accum')
+
+-- | Suggests a binary variable to branch on, based on the occurrence counts.
+suggestBranchVar :: Constraints -> Maybe (CVar Bool)
+suggestBranchVar css
+  | OccurrencesMap m1 _ <- occurrences css = case IntMap.toList m1 of
+    [] -> Nothing
+    xs
+      | (idx, _) <- maximumBy (compare `on` f) xs ->
+        Just $ CVar CTypeBool idx
+  where
+    -- Choose a variable that has some implications both when it is true,
+    -- and when it is false.
+    f :: (Int, Occurrences) -> Int
+    f (_, Occurrences f t) = (f + 1) * (t + 1)
 
 occurrences :: Constraints -> OccurrencesMap
 occurrences (Constraints _ cs0 cs1 cs2 cs3 cs4 cs5 cs6 cs7 cs8) =

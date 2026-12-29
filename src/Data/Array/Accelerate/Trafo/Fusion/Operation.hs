@@ -12,7 +12,7 @@
 --
 
 module Data.Array.Accelerate.Trafo.Fusion.Operation (
-  FusionOp(..), FusionOpM, freshDir, dirConst,
+  FusionOp(..), FusionOpM, freshDir, dirConst, dirConst',
   inputFusible, inputStrict, outputFusible, outputStrict,
   runFusionOpM
 ) where
@@ -60,6 +60,10 @@ dirConst dir = do
   liftFusionM $ set var $ CValueConst dir
   return var
 
+dirConst' :: Direction -> FusionOpM env (CVar Dir)
+dirConst' LeftToRight = dirConst DirLeftToRight
+dirConst' RightToLeft = dirConst DirRightToLeft
+
 -- | Marks that this input is fusible
 inputFusible :: CVar Dir -> Arg env (In sh e) -> FusionOpM env ()
 inputFusible dir (ArgArray _ _ _ bs) = do
@@ -82,20 +86,23 @@ inputFusible dir (ArgArray _ _ _ bs) = do
         _ -> return Nothing
       -- Horizontal fusion: for each other reader, check if it is at the same
       -- time (cluster) and in same direction
-      isHorizontalFused <- case readers of
-        [] -> return Nothing
-        _ -> do
-          isHorizontals <- forM readers $ \(readerT, readerDirM) -> case readerDirM of
-            Nothing -> return Nothing
-            Just readerDir -> do
-              h <- fresh CTypeBool
-              constraint $ CEqIf (CBoolOperand False h) t readerT
-              constraint $ CEqIf (CBoolOperand False h) dir readerDir
-              return $ Just h
-          isFused <- fresh CTypeBool
-          -- Horizontal fusion only counts when not vertically fused
-          constraint $ isFused `impliesAny` catMaybes isHorizontals
-          return $ Just isFused
+      isHorizontalFused <- do
+        isHorizontals' <- forM readers $ \(readerT, readerDirM) -> case readerDirM of
+          Nothing -> return Nothing
+          Just readerDir -> do
+            h <- fresh CTypeBool
+            constraint $ CEqIf (CBoolOperand False h) t readerT
+            constraint $ CEqIf (CBoolOperand False h) dir readerDir
+            return $ Just h
+        let isHorizontals = catMaybes isHorizontals'
+        case isHorizontals of
+          [] -> return Nothing
+          -- Special case for length 1, to avoid an indirection
+          [isFused] -> return $ Just isFused
+          _ -> do
+            isFused <- fresh CTypeBool
+            constraint $ isFused `impliesAny` isHorizontals
+            return $ Just isFused
       -- Cost: reduce cost with costRead if this input was horizontally fused
       -- *xor* vertically fused.
       case (isVerticalFused, isHorizontalFused) of
