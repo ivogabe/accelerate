@@ -504,7 +504,7 @@ library
         Data.Array.Accelerate.Trafo.Fusion.Monad
         Data.Array.Accelerate.Trafo.Fusion.Operation
         Data.Array.Accelerate.Trafo.Fusion.Solver
-        Data.Array.Accelerate.Trafo.Fusion.Solver.DefaultBinary
+        Data.Array.Accelerate.Trafo.Fusion.Solver.Default
         Data.Array.Accelerate.Trafo.Fusion.Solver.Dedup
         Data.Array.Accelerate.Trafo.Fusion.Substitution
         Data.Array.Accelerate.Trafo.Partitioning.ILP

@@ -21,7 +21,7 @@ import Data.Array.Accelerate.Trafo.Fusion.Substitution
 
 -- Passes
 import Data.Array.Accelerate.Trafo.Fusion.Solver.Dedup
-import Data.Array.Accelerate.Trafo.Fusion.Solver.DefaultBinary
+import Data.Array.Accelerate.Trafo.Fusion.Solver.Default
 
 import Data.Map (Map)
 import qualified Data.Map as Map
@@ -52,7 +52,7 @@ simplify :: Constraints -> Maybe Constraints
 simplify = go passes (Any False)
   where
     -- TODO: Add more simplification passes
-    passes = [simplifyDedup, simplifyDefaultBinary]
+    passes = [simplifyDedup, simplifyDefault]
     go :: [Constraints -> Maybe (Any, Constraints)] -> Any -> Constraints -> Maybe Constraints
     -- We ran all passes, and didn't make any changes
     go [] (Any False) css = Just css

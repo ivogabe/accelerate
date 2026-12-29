@@ -1,6 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 -- |
--- Module      : Data.Array.Accelerate.Trafo.Fusion.Solver.DefaultBinary
+-- Module      : Data.Array.Accelerate.Trafo.Fusion.Solver.Default
 -- Copyright   : [2012..2026] The Accelerate Team
 -- License     : BSD3
 --
@@ -14,7 +14,7 @@
 -- form 'if x then ..', then x will be set to False.
 --
 
-module Data.Array.Accelerate.Trafo.Fusion.Solver.DefaultBinary ( simplifyDefaultBinary, suggestBranchVar ) where
+module Data.Array.Accelerate.Trafo.Fusion.Solver.Default ( simplifyDefault, suggestBranchVar ) where
 
 import Data.Array.Accelerate.Trafo.Fusion.Constraint
 import Data.Array.Accelerate.Trafo.Fusion.Substitution
@@ -38,8 +38,8 @@ import Data.Monoid
 -- value if it works for both of these variables. This is handled by directly
 -- aliasing these variables in the analysis.
 
-simplifyDefaultBinary :: Constraints -> Maybe (Any, Constraints)
-simplifyDefaultBinary css
+simplifyDefault :: Constraints -> Maybe (Any, Constraints)
+simplifyDefault css
   | m@(OccurrencesMap m1 m2) <- occurrences css
   , subst1 <- mapMaybe f $ IntMap.toList m1
   , (_, subst2) <- IntMap.foldrWithKey' g (m, []) m2
@@ -77,13 +77,13 @@ suggestBranchVar css
   | OccurrencesMap m1 _ <- occurrences css = case IntMap.toList m1 of
     [] -> Nothing
     xs
-      | (idx, _) <- maximumBy (compare `on` f) xs ->
+      | (idx, _) <- maximumBy (compare `on` value) xs ->
         Just $ CVar CTypeBool idx
   where
     -- Choose a variable that has some implications both when it is true,
     -- and when it is false.
-    f :: (Int, Occurrences) -> Int
-    f (_, Occurrences f t) = (f + 1) * (t + 1)
+    value :: (Int, Occurrences) -> Int
+    value (_, Occurrences f t) = (f + 1) * (t + 1)
 
 occurrences :: Constraints -> OccurrencesMap
 occurrences (Constraints _ cs0 cs1 cs2 cs3 cs4 cs5 cs6 cs7 cs8) =
@@ -137,8 +137,10 @@ addDir :: CVar Dir -> DirOccurrences -> OccurrencesMap -> OccurrencesMap
 addDir var occ m
   | (m'@(OccurrencesMap m1 m2), alias, occ') <- lookupDir var m
   , newOcc <- occ <> occ'
-  = if occ' == newOcc then
+  = if occ' == newOcc && occ' /= DirOccurrences False False then
       -- No update needed
+      -- Note that we do update if occ' is False False, since this might be a
+      -- new variable, that we didn't track yet.
       m'
     else
       OccurrencesMap m1 $ IntMap.insert (cVarIdx alias) (Right newOcc) m2
@@ -207,11 +209,12 @@ instance CountConstraint CEqConstIf where
       _ -> id)
 
 instance CountConstraint CManifest where
-  mustTraverse = False
-  countConstraint _ m = m
+  countConstraint (CManifest dir) = addDir dir $ DirOccurrences False False
 
 instance CountConstraint CManifestIf where
-  countConstraint (CManifestIf x _) = add x (Occurrences 0 1)
+  countConstraint (CManifestIf x dir) =
+    add x (Occurrences 0 1)
+    . addDir dir (DirOccurrences False False)
 
 instance CountConstraint CCount where
   mustTraverse = False

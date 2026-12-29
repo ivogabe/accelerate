@@ -12,7 +12,8 @@
 --
 
 module Data.Array.Accelerate.Trafo.Fusion.Operation (
-  FusionOp(..), FusionOpM, freshDir, dirConst, dirConst',
+  FusionOp(..), FusionOpM, freshDir, freshConstDir, freshDirManifest,
+  dirConst, dirConst',
   inputFusible, inputStrict, outputFusible, outputStrict,
   runFusionOpM
 ) where
@@ -54,6 +55,20 @@ liftFusionM = FusionOpM . lift . lift
 freshDir :: FusionOpM env (CVar Dir)
 freshDir = liftFusionM $ fresh CTypeDir
 
+-- | Creates a fresh constant direction, used for a backpermute
+freshConstDir :: FusionOpM env (CVar Dir, Dir)
+freshConstDir = do
+  var <- freshDir
+  let dir = Dir $ cVarIdx var
+  liftFusionM $ set var $ CValueConst dir
+  return (var, dir)
+
+freshDirManifest :: FusionOpM env (CVar Dir)
+freshDirManifest = do
+  var <- freshDir
+  liftFusionM $ constraint $ CManifest var
+  return var
+
 dirConst :: Dir -> FusionOpM env (CVar Dir)
 dirConst dir = do
   var <- freshDir
@@ -74,11 +89,14 @@ inputFusible dir (ArgArray _ _ _ bs) = do
     f (Info mt' readers fusion inplace) = do
       -- Vertical or diagonal fusion: check if the producer was fusible
       isVerticalFused <- case (mt', fusion) of
-        (Just t', InfoFusible dir' _) -> do
+        (Just t', InfoFusible dir' isManifest) -> do
           -- Decision variable whether this is vertically (or diagonally) fused
           isFused <- fresh CTypeBool
           constraint $ CTimeBeforeOrEq isFused t' t
           constraint $ CEqIf (CBoolOperand False isFused) dir dir'
+          -- When not fused, the input should be manifest:
+          -- isFused or isManifest should be true
+          constraint $ COr [CBoolOperand False isFused, CBoolOperand False isManifest]
           return $ Just isFused
         (Just t', _) -> do
           constraint $ CTimeBefore t' t

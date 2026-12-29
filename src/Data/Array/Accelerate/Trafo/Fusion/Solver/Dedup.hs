@@ -144,10 +144,10 @@ matchManifestIf (c0:cs0) (d0:ds0) = merge c0 cs0 d0 ds0
       -- When d is smaller, recurse without d
       GT
         | e:es <- ds -> merge c cs e es
-        | otherwise -> []
+        | otherwise -> c : cs
       where
         c' = CManifest dir
-matchManifestIf _ _ = [] -- At least one of the inputs is empty
+matchManifestIf cs _ = cs -- At least one of the inputs is empty
 
 -- | When we find a constraint 'CEqConstIf x dir val' and 'CManifest dir',
 -- and val >= 0, then we set x = False.
