@@ -15,6 +15,8 @@ module Data.Array.Accelerate.Trafo.Fusion.Environment where
 
 import Data.Array.Accelerate.AST.Idx
 import Data.Array.Accelerate.AST.Environment
+import Data.Array.Accelerate.AST.LeftHandSide
+import Data.Array.Accelerate.AST.Operation
 import Data.Array.Accelerate.Array.Buffer
 import Data.Array.Accelerate.Error
 import Data.Array.Accelerate.Representation.Type
@@ -93,3 +95,13 @@ asWeaken :: TEnv env env0 -> env :> env0
 asWeaken env = Weaken $ \idx -> case wprj' weakenId idx env of
   NoIdx -> internalError "Index missing after fusion, is a constraint missing?"
   JustIdx idx' -> idx'
+
+pushTNone :: TEnv env env0 -> GLeftHandSide t env envB -> TEnv envB env0
+pushTNone env LeftHandSideWildcard{} = env
+pushTNone env LeftHandSideSingle{} = WPushA env NoIdx
+pushTNone env (LeftHandSidePair l1 l2) = pushTNone (pushTNone env l1) l2
+
+pushTVars :: TEnv env env0 -> GLeftHandSide t env envB -> GroundVars env0 t -> TEnv envB env0
+pushTVars env LeftHandSideWildcard{} _ = env
+pushTVars env (LeftHandSideSingle _) (TupRsingle v) = WPushA env (JustIdx $ varIdx v)
+pushTVars env (LeftHandSidePair l1 l2) (TupRpair v1 v2) = pushTVars (pushTVars env l1 v1) l2 v2
