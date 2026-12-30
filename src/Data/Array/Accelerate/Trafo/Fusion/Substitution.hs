@@ -11,7 +11,9 @@
 --
 
 module Data.Array.Accelerate.Trafo.Fusion.Substitution (
-  substituteConstraints, CSubstitution, CSubstitute(..),
+  substituteConstraints, substituteConstraints',
+  cToSubstitution, cSubstitutionAppend,
+  CSubstitution, CSubstitute(..),
   solutionLookup
 ) where
 
